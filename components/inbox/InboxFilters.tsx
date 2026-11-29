@@ -1,0 +1,604 @@
+"use client";
+import { useT } from "@/hooks/i18n/useT";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CaretDown, MagnifyingGlass, X } from "@/lib/ui/icons";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ChipDeEtiqueta } from "@/components/tags/ChipDeEtiqueta";
+import { PontoDaEtiqueta } from "@/components/tags/PontoDaEtiqueta";
+import { channelLabel, useChannelSessions } from "@/hooks/channels/useChannelSessions";
+import {
+  type ModoDeEtiqueta,
+  marcadoresEscolhidos,
+} from "@/lib/inbox/marcador-da-conversa";
+import { useAuth } from "@/hooks/auth/AuthProvider";
+import { useContactTagVocabulary } from "@/hooks/contacts/useContactTagVocabulary";
+import { useConversationTagVocabulary } from "@/hooks/inbox/useConversationTags";
+import { useConversationCounts } from "@/hooks/inbox/useConversationCounts";
+import { useDepoisDeMontar } from "@/hooks/ui/useDepoisDeMontar";
+import { roleAtLeast, type Role, type VisibilityMode } from "@/lib/auth/types";
+import { SeletorDeAtendente } from "@/components/inbox/SeletorDeAtendente";
+
+export type InboxTab = "all" | "fazer_orcamento" | "mine" | "ai" | "closed" | "archived";
+
+/**
+ * Distribuição de filtros no estilo WhatsApp Web:
+ * "Todas" abre como janela principal, seguida de "Fazer orçamento", "Minhas"
+ * e "Automático"; "Fechadas" e "Arquivadas" ficam acessíveis no menu de excesso.
+ */
+const INBOX_TABS: { value: InboxTab; label: string }[] = [
+  { value: "all", label: "Todas" },
+  { value: "fazer_orcamento", label: "Fazer orçamento" },
+  { value: "mine", label: "Minhas" },
+  { value: "ai", label: "Automático" },
+  { value: "closed", label: "Fechadas" },
+  { value: "archived", label: "Arquivadas" },
+];
+
+const PRIMARY_TABS: InboxTab[] = ["all", "fazer_orcamento", "mine", "ai"];
+
+/**
+ * Visões disponíveis no inbox; a RLS (G4-01) garante o escopo por papel no servidor.
+ */
+export function visibleInboxTabs(_role: Role, _mode: VisibilityMode | undefined): InboxTab[] {
+  return INBOX_TABS.map((t) => t.value);
+}
+
+export interface InboxFiltersValue {
+  tab: InboxTab;
+  search: string;
+  onlyUnread: boolean;
+  channel_session_id?: string;
+  /**
+   * A etiqueta escolhida, ou VÁRIAS (#1274).
+   *
+   * `string` continua aceito e continua significando a MESMA coisa: é o que o
+   * `InboxLayout`, o deep-link e qualquer chamada antiga produzem. Uma etiqueta
+   * só nunca tem dois sentidos, porque o caminho singular da régua
+   * (`aplicarMarcador`) é o mesmo de antes — byte a byte.
+   */
+  tag?: string | readonly string[];
+  /** E ou OU entre as etiquetas escolhidas (#1274). `e` é o padrão. */
+  tagMode?: ModoDeEtiqueta;
+  /** A aba "Grupos" (Task 10): manda `is_group=true` na listagem. */
+  onlyGroups?: boolean;
+  /**
+   * Só as conversas deste atendente (id do usuário). Filtro de GERENTE para cima;
+   * ausente = todas. A aba Minhas já é "as minhas", então ali ele não vale.
+   */
+  assigned_to?: string;
+}
+
+/**
+ * Trocar de aba, por QUALQUER caminho (clique na aba ou setas de "Aba anterior"/
+ * "Próxima aba"). Minhas já é "só as minhas": um atendente escolhido antes não
+ * vale ali, e seguir com ele deixaria as outras abas contando o atendente com o
+ * seletor escondido.
+ */
+export function comAba(value: InboxFiltersValue, tab: InboxTab): InboxFiltersValue {
+  return { ...value, tab, ...(tab === "mine" ? { assigned_to: undefined } : {}) };
+}
+
+interface Props {
+  value: InboxFiltersValue;
+  onChange: (next: InboxFiltersValue) => void;
+}
+
+export function InboxFilters({ value, onChange }: Props) {
+  const t = useT();
+  const [searchInput, setSearchInput] = useState(value.search);
+  /**
+   * O campo escuta o valor de FORA — e só ele.
+   *
+   * O estado do campo é próprio porque o debounce mora nele. O preço era não
+   * saber quando o filtro morria por outro caminho: "Limpar filtros" zerava a
+   * busca aplicada e deixava o termo escrito na tela, mostrando uma busca que
+   * não valia mais — a mesma mentira de tela que esta entrega existe para matar.
+   *
+   * A ref guarda o que ESTE campo propagou. Valor de fora diferente dela = a
+   * mudança veio de outro lugar, e o campo adota. Igual = foi o próprio campo, e
+   * adotar atropelaria quem continuou digitando.
+   *
+   * ⚠️ O QUE O TESTE ALCANÇA, E O QUE NÃO. Tirar este efeito reprova o primeiro
+   * caso de `tests/unit/limpar-filtros-limpa-o-campo.test.tsx` — medido. Já a
+   * marca lá embaixo, no timer, NÃO é alcançada por teste determinístico: ela
+   * defende a corrida entre o timer disparar e este efeito rodar, e nessa fresta
+   * o teste nunca consegue digitar. Medido também: sabotá-la deixa os dois casos
+   * verdes. Está escrito aqui em vez de fingir cobertura que não existe.
+   */
+  const propagado = useRef(value.search);
+  useEffect(() => {
+    if (value.search !== propagado.current) {
+      propagado.current = value.search;
+      setSearchInput(value.search);
+    }
+  }, [value.search]);
+  const { data: channels } = useChannelSessions({ refetchInterval: 30_000 });
+  const { activeOrg } = useAuth();
+  /**
+   * As opções são a UNIÃO das duas caixas — as mesmas que o filtro consulta
+   * (`conversations.tags` ou `contacts.tags`, no handler da lista).
+   *
+   * Vinham só do vocabulário de CONVERSA: o marcador escrito no contato nem
+   * aparecia para ser escolhido. Quem oferece e quem filtra lendo fontes
+   * diferentes é o defeito espelhado — ou a opção existe e devolve vazio, ou o
+   * marcador que funciona nunca é oferecido.
+   */
+  const orgId = activeOrg?.orgId ?? null;
+  const { data: tagsDeConversa } = useConversationTagVocabulary(orgId);
+  const { data: tagsDeContato } = useContactTagVocabulary(orgId);
+  const tagVocabulary = useMemo(
+    () =>
+      tagsDeConversa == null && tagsDeContato == null
+        ? undefined
+        : [...new Set([...(tagsDeConversa ?? []), ...(tagsDeContato ?? [])])].sort((a, b) =>
+            a.localeCompare(b),
+          ),
+    [tagsDeConversa, tagsDeContato],
+  );
+  // A lista de etiquetas escolhida, normalizada pelo MESMO caminho do servidor
+  // (`marcadoresEscolhidos`): sem vazio, sem repetido, com a ordem da primeira
+  // aparição. Duas fontes de verdade para "quantas etiquetas estão escolhidas"
+  // fariam a tela mostrar um filtro e a lista aplicar outro.
+  const etiquetas = useMemo(
+    () => marcadoresEscolhidos(typeof value.tag === "string" ? [value.tag] : (value.tag ?? [])),
+    [value.tag],
+  );
+  // Os MESMOS filtros que a lista aplicou. Badge que conta o que a aba não mostra
+  // manda o atendente procurar trabalho que não existe — a regra já estava escrita
+  // na rota; faltava alcançar os filtros ao lado da aba.
+  // #3736 — o badge de contagem NÃO entra no HTML do servidor nem no primeiro
+  // render da hidratação: a contagem chega por react-query e, quando a resposta
+  // chegava no meio da hidratação, o `<span>` aparecia num render que o React
+  // comparava com um HTML sem ele (React #418, `isText=false`). `depoisDeMontar`
+  // é `false` no servidor E no snapshot de servidor do cliente, então o primeiro
+  // render do cliente é idêntico ao HTML por construção; o badge entra na
+  // re-renderização seguinte. Ver `hooks/ui/useDepoisDeMontar.ts`.
+  const depoisDeMontar = useDepoisDeMontar();
+  const { data: counts } = useConversationCounts(activeOrg?.orgId ?? null, {
+    assigned_to: value.assigned_to,
+    unread: value.onlyUnread,
+    tag: etiquetas,
+    tagMode: value.tagMode,
+    channel_session_id: value.channel_session_id,
+  });
+
+  // Filtro por ATENDENTE: só para gerente ou acima (a lista de quem atende é da
+  // gestão; o atendente comum continua vendo só o escopo dele, que a RLS impõe).
+  const podeFiltrarPorAtendente = roleAtLeast(activeOrg?.role, "manager");
+  const mostrarSeletorDeAtendente = podeFiltrarPorAtendente && value.tab !== "mine";
+
+  const tabs = activeOrg
+    ? visibleInboxTabs(activeOrg.role, activeOrg.visibility_mode)
+    : INBOX_TABS.map((t) => t.value);
+  const countFor: Partial<Record<InboxTab, number>> = {
+    all: counts?.all,
+    fazer_orcamento: counts?.fazer_orcamento,
+    mine: counts?.mine,
+    ai: counts?.automatico,
+    closed: counts?.closed,
+    archived: counts?.archived,
+  };
+  const pillTabs = useMemo(() => {
+    const base = PRIMARY_TABS.filter((t) => tabs.includes(t));
+    if ((value.tab === "closed" || value.tab === "archived") && tabs.includes(value.tab)) {
+      base.push(value.tab);
+    }
+    return base;
+  }, [tabs, value.tab]);
+  // Filtrar por um número que saiu da lista (o operador acabou de excluir o
+  // canal) deixa o inbox mostrando um subconjunto — às vezes vazio — sem nada na
+  // tela dizendo que há filtro. O número some do dropdown junto com o canal, e o
+  // alternador inteiro sumiria com ele se sobrasse menos de dois.
+  const filtroForaDaLista =
+    value.channel_session_id != null &&
+    channels != null &&
+    !channels.some((c) => c.id === value.channel_session_id);
+  // Alternador só aparece com 2+ números — com um só não há o que alternar.
+  const showChannelSwitch = (channels?.length ?? 0) >= 2 || filtroForaDaLista;
+  /**
+   * O SELETOR NÃO PODE SUMIR DEBAIXO DO MENU ABERTO.
+   *
+   * A condicional abaixo decide a EXISTÊNCIA do `<Select>`, e ela lê duas
+   * queries em voo — as duas com `orgId` na chave e `enabled: !!orgId`. Um
+   * único render em que o vocabulário volte a indefinido ou vazio (chave nova,
+   * refetch, organização piscando) não escondia só o controle: DESMONTAVA o
+   * Select, e o menu que o operador tinha acabado de abrir fechava sozinho, com
+   * o gatilho de volta em "Todas as tags". Era o filtro fechando na cara de
+   * quem ia escolher, e o `filtro-por-marcador-pela-tela.spec.ts` intermitente.
+   *
+   * Por isso o seletor passa a usar o último vocabulário NÃO-VAZIO que esta
+   * tela conheceu: enquanto o de agora oscila, o de antes segura o controle
+   * montado. O quadro nunca teve o defeito pelo mesmo motivo por outro caminho
+   * — `components/kanban/FilterBar.tsx` mantém o gatilho montado e só o desliga
+   * (`disabled`) sem opções. A lembrança faz o mesmo serviço sem estrear um
+   * controle morto para a organização que ainda não tem etiqueta nenhuma: essa
+   * continua sem o seletor, que é o que a condicional sempre quis dizer.
+   *
+   * Medido em `tests/unit/inbox-filtro-de-tag-nao-desmonta.test.tsx`.
+   */
+  const [ultimoVocabulario, setUltimoVocabulario] = useState<string[]>([]);
+  if (tagVocabulary != null && tagVocabulary.length > 0 && tagVocabulary !== ultimoVocabulario) {
+    // Ajuste de estado DURANTE a renderização (o padrão que a documentação do
+    // React chama de "adjusting state when props change"): o React reinicia o
+    // render deste componente com o valor novo antes de pintar, então o seletor
+    // nunca chega à tela com o vocabulário velho. Efeito aqui não serviria —
+    // ele roda DEPOIS da pintura, e a janela de um frame é exatamente a que
+    // desmonta o Select.
+    setUltimoVocabulario(tagVocabulary);
+  }
+  const vocabularioDoSeletor =
+    tagVocabulary != null && tagVocabulary.length > 0 ? tagVocabulary : ultimoVocabulario;
+  // O MESMO tratamento, agora para a etiqueta. Sem ele, o seletor inteiro some
+  // com o filtro AINDA APLICADO — a lista fica num subconjunto, às vezes vazio,
+  // e nada na tela diz que há filtro nem oferece como tirá-lo.
+  // "Conhecido" e "não-vazio" são coisas diferentes, e é o primeiro que vale
+  // aqui: a organização cuja ÚLTIMA etiqueta acabou de ser apagada responde
+  // vocabulário vazio, e é justamente ela que precisa do seletor de volta para
+  // desfazer o filtro que continua valendo.
+  const vocabularioConhecido = tagVocabulary != null || ultimoVocabulario.length > 0;
+  // ⚠️ A VALIDAÇÃO DO FILTRO ÓRFÃO PASSOU A SER SOBRE A LISTA (#1274). Com uma
+  // etiqueta só, "está no vocabulário" é uma pergunta; com VÁRIAS, é outra: basta
+  // uma das escolhidas ter sumido do vocabulário para o operador precisar da
+  // válvula. O sintoma sem isto seria o pior dos dois: um filtro de duas
+  // etiquetas, uma delas apagada, e a tela sem dizer que há filtro nenhum.
+  // ⚠️ `&&` AQUI DEVOLVERIA `false | string[]`, e `false.length` não existe. A
+  // forma é um ternário que devolve SEMPRE lista: o resto do componente só
+  // precisa do comprimento, e um `false` no meio obrigaria cada uso a checar.
+  const etiquetasForaDoVocabulario =
+    etiquetas.length > 0 && vocabularioConhecido
+      ? etiquetas.filter((tag) => !vocabularioDoSeletor.includes(tag))
+      : [];
+  const mostrarSeletorDeTag =
+    vocabularioDoSeletor.length > 0 || etiquetasForaDoVocabulario.length > 0;
+  // O menu não fecha a cada clique: quem escolhe duas etiquetas não pode ter de
+  // reabrir o menu entre a primeira e a segunda, e o `DropdownMenuCheckboxItem`
+  // é o item que NÃO fecha (o `Select` de hoje fecha). A regra é do componente,
+  // e por isso o gatilho é um botão com `aria-expanded` em vez de um `Select`.
+  const opcoesDoSeletor = [
+    ...vocabularioDoSeletor,
+    ...etiquetasForaDoVocabulario,
+  ];
+  /**
+   * A BUSCA DENTRO DO SELETOR (#2498) — e ela é de propósito SEM consulta.
+   *
+   * O vocabulário inteiro já está no navegador (as mesmas duas caixas que o
+   * filtro consulta), então filtrar aqui custa um `filter` em memória. O que a
+   * busca NÃO pode fazer é mexer em `value`: `tag`/`tagMode` são a CHAVE da
+   * query de contagens e do pedido da lista, e cada tecla que os alterasse
+   * mandaria uma ida ao servidor por caractere digitado — o oposto do que a
+   * issue pede.
+   *
+   * O estado mora aqui e é ZERADO ao fechar o menu (`onOpenChange`): um termo
+   * esquecido reabriria o seletor já filtrado, sem dizer que há filtro — a
+   * mesma tela que mente que esta entrega existe para matar.
+   */
+  const [buscaDeEtiqueta, setBuscaDeEtiqueta] = useState("");
+  const termoDaEtiqueta = buscaDeEtiqueta.trim().toLocaleLowerCase();
+  const opcoesVisiveis = termoDaEtiqueta
+    ? opcoesDoSeletor.filter((tag) => tag.toLocaleLowerCase().includes(termoDaEtiqueta))
+    : opcoesDoSeletor;
+  const alternaEtiqueta = (tag: string) => {
+    const escolhida = etiquetas.includes(tag);
+    const proximas = escolhida ? etiquetas.filter((t) => t !== tag) : [...etiquetas, tag];
+    onChange({
+      ...value,
+      tag: proximas.length === 0 ? undefined : proximas,
+      // O `modo` só faz sentido com DUAS: ao voltar para uma etiqueta só, ele
+      // sai, porque `?tag=vip&modo=ou` é um link que não significa nada e
+      // polui a URL (e a chave de cache do react-query) à toa.
+      tagMode: proximas.length > 1 ? value.tagMode : undefined,
+    });
+  };
+
+  // O timer lê o valor MAIS RECENTE, não o do render em que foi agendado.
+  //
+  // Antes, o efeito dependia só de `[searchInput]` e a closure capturava `value`
+  // inteiro — `tab` incluso. Digitar e trocar de aba em menos de 250 ms fazia o
+  // timer disparar com a aba VELHA e devolver o operador à aba anterior, sem ele
+  // ter pedido. Some em teste manual: quem sabe do defeito digita devagar.
+  //
+  // As refs são o que permite manter `[searchInput]` como única dependência (pôr
+  // `value`/`onChange` ali reagendaria o timer a cada render e a busca nunca
+  // fecharia) SEM pagar o preço da closure velha.
+  const valorRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+  // A atualização vai num efeito, e não no corpo do render: escrever em ref
+  // durante a renderização é proibido pela regra `react-hooks/refs` — o React
+  // pode renderizar sem efetivar, e aí a ref passa a apontar para um estado que
+  // nunca chegou à tela. O efeito roda depois do commit, quando `value` é real.
+  useEffect(() => {
+    valorRef.current = value;
+    onChangeRef.current = onChange;
+  });
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const atual = valorRef.current;
+      if (searchInput !== atual.search) {
+        // Marca ANTES de propagar: se o efeito de sincronização rodar depois de
+        // a pessoa ter digitado mais uma tecla, ele veria o valor que ESTE campo
+        // acabou de mandar e o adotaria por cima do que já está na tela. Sem
+        // teste que alcance — ver o aviso no efeito lá em cima.
+        propagado.current = searchInput;
+        onChangeRef.current({ ...atual, search: searchInput });
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  return (
+    <div className="border-b border-border bg-background">
+      {/* Barra de pesquisa em pílula no topo (estilo WhatsApp Web) */}
+      <div className="px-3 pt-0.5 pb-2">
+        <div className="relative w-full">
+          <MagnifyingGlass
+            size={15}
+            weight="regular"
+            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-text-subtle"
+            aria-hidden
+          />
+          <Input
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={t("Pesquisar ou começar uma nova conversa")}
+            className="h-9 w-full rounded-full border border-transparent bg-muted/75 pl-9 pr-8 text-xs shadow-none placeholder:text-text-subtle transition-[background-color,border-color] duration-fast ease-out focus-visible:border-accent/50 focus-visible:bg-surface-elevated"
+            aria-label={t("Buscar conversas")}
+          />
+          {searchInput && (
+            <button
+              type="button"
+              onClick={() => setSearchInput("")}
+              aria-label={t("Limpar busca")}
+              className="absolute right-2.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-text-muted transition-[background-color,color] duration-fast ease-out hover:bg-muted hover:text-text"
+            >
+              <X size={12} aria-hidden />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Faixa de pílulas de filtro: Todas, Fazer orçamento, Minhas, Automático, Não lidos, Tag e excesso */}
+      <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2.5">
+        <Tabs
+          value={value.tab}
+          onValueChange={(v) => onChange(comAba(value, v as InboxTab))}
+          className="contents"
+        >
+          <TabsList className="h-auto min-w-0 flex-wrap justify-start gap-x-1 gap-y-1.5 rounded-none bg-transparent p-0">
+            {pillTabs.map((tab) => {
+              const meta = INBOX_TABS.find((t) => t.value === tab)!;
+              const count = countFor[tab];
+              return (
+                <TabsTrigger
+                  key={tab}
+                  value={tab}
+                  className="h-7 shrink-0 gap-1 rounded-full border border-border/70 bg-muted/55 px-2.5 text-xs font-medium text-text-muted shadow-none transition-[background-color,border-color,color,scale] duration-fast ease-out active:scale-[0.97] hover:bg-muted hover:text-text data-[state=active]:border-accent data-[state=active]:bg-accent data-[state=active]:text-accent-foreground data-[state=active]:shadow-none"
+                >
+                  <span>{t(meta.label)}</span>
+                  {depoisDeMontar && typeof count === "number" && count > 0 && (
+                    <span className="text-[11px] tabular-nums opacity-85">{count}</span>
+                  )}
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </Tabs>
+
+        <button
+          type="button"
+          aria-pressed={value.onlyUnread}
+          onClick={() => onChange({ ...value, onlyUnread: !value.onlyUnread })}
+          className={cn(
+            "h-7 shrink-0 rounded-full border px-2.5 text-xs font-medium transition-[background-color,border-color,color,scale] duration-fast ease-out active:scale-[0.97]",
+            "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            value.onlyUnread
+              ? "border-accent bg-accent text-accent-foreground"
+              : "border-border/70 bg-muted/55 text-text-muted hover:bg-muted hover:text-text",
+          )}
+        >
+          {t("Não lidos")}
+        </button>
+
+        {value.onlyGroups && (
+          <button
+            type="button"
+            aria-pressed={true}
+            onClick={() => onChange({ ...value, onlyGroups: false })}
+            className="h-7 shrink-0 rounded-full border border-accent bg-accent px-2.5 text-xs font-medium text-accent-foreground transition-[background-color,scale] duration-fast ease-out active:scale-[0.97]"
+          >
+            {t("Grupos")} ×
+          </button>
+        )}
+
+        {mostrarSeletorDeTag && (
+          <DropdownMenu onOpenChange={(aberto) => {
+            if (!aberto) setBuscaDeEtiqueta("");
+          }}>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "h-7 shrink-0 truncate rounded-full border border-border bg-transparent px-2.5 text-left text-xs font-medium text-text-muted hover:bg-surface-elevated shadow-none",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                  etiquetas.length > 0 && "border-accent bg-accent-soft text-accent font-semibold",
+                )}
+                aria-label={t("Filtrar por tag")}
+              >
+                {etiquetas.length > 0 ? (
+                  <span className="inline-flex items-center gap-1">
+                    <ChipDeEtiqueta tag={etiquetas[0]!} className="h-4 px-1 text-[10px]" />
+                    {etiquetas.length > 1 && (
+                      <span className="tabular-nums text-[10px]">+{etiquetas.length - 1}</span>
+                    )}
+                  </span>
+                ) : (
+                  t("Todas as tags")
+                )}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-64">
+              <div className="px-2 pb-1">
+                <Input
+                  value={buscaDeEtiqueta}
+                  onChange={(e) => setBuscaDeEtiqueta(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key.length === 1) e.stopPropagation();
+                  }}
+                  placeholder={t("Buscar etiqueta")}
+                  aria-label={t("Buscar etiqueta")}
+                  className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs shadow-none focus-visible:border-border"
+                />
+              </div>
+              <DropdownMenuItem
+                onClick={() => onChange({ ...value, tag: undefined, tagMode: undefined })}
+              >
+                {t("Todas as tags")}
+              </DropdownMenuItem>
+              {etiquetas.length > 1 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuRadioGroup
+                    value={value.tagMode === "ou" ? "ou" : "e"}
+                    onValueChange={(modo) =>
+                      onChange({ ...value, tagMode: modo === "ou" ? "ou" : undefined })
+                    }
+                  >
+                    <DropdownMenuRadioItem value="e">{t("Todas (E)")}</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="ou">
+                      {t("Qualquer uma (OU)")}
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </>
+              )}
+              <DropdownMenuSeparator />
+              {opcoesVisiveis.map((tag) => (
+                <DropdownMenuCheckboxItem
+                  key={tag}
+                  checked={etiquetas.includes(tag)}
+                  onCheckedChange={() => alternaEtiqueta(tag)}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <PontoDaEtiqueta tag={tag} />
+                    {tag}
+                  </span>
+                </DropdownMenuCheckboxItem>
+              ))}
+              {termoDaEtiqueta !== "" && opcoesVisiveis.length === 0 && (
+                <p className="px-2 py-1.5 text-xs text-text-subtle">
+                  {t("Nenhuma etiqueta com esse texto")}
+                </p>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+
+        {mostrarSeletorDeAtendente && (
+          <div className="shrink-0">
+            <SeletorDeAtendente
+              value={value.assigned_to}
+              onChange={(atendente) => onChange({ ...value, assigned_to: atendente })}
+            />
+          </div>
+        )}
+
+        {showChannelSwitch && (
+          <div className="shrink-0">
+            <Select
+              value={value.channel_session_id ?? "all"}
+              onValueChange={(v) =>
+                onChange({ ...value, channel_session_id: v === "all" ? undefined : v })
+              }
+            >
+              <SelectTrigger
+                className={cn(
+                  "h-7 shrink-0 rounded-full border-border bg-transparent px-2.5 text-xs shadow-none text-text-muted hover:bg-surface-elevated",
+                  value.channel_session_id != null && "border-accent bg-accent-soft text-accent",
+                )}
+                aria-label={t("Filtrar por número de WhatsApp")}
+              >
+                <SelectValue placeholder={t("Todos os números")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("Todos os números")}</SelectItem>
+                {filtroForaDaLista && value.channel_session_id != null && (
+                  <SelectItem value={value.channel_session_id}>{t("Número removido")}</SelectItem>
+                )}
+                {channels?.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {channelLabel(c)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
+        {/* Menu de excesso (Fechadas, Arquivadas e Grupos) no mesmo formato do WhatsApp Web */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("Mais filtros")}
+              data-testid="inbox-mais-filtros"
+              className={cn(
+                "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted/55 text-text-muted shadow-none transition-[background-color,border-color,color,scale] duration-fast ease-out active:scale-[0.97] hover:bg-muted hover:text-text",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                (value.tab === "closed" || value.tab === "archived" || value.onlyGroups) &&
+                  "border-accent/50 bg-accent-soft text-accent",
+              )}
+            >
+              <CaretDown size={13} aria-hidden />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuItem
+              onClick={() => onChange(comAba(value, "closed"))}
+              className="justify-between"
+            >
+              <span>{t("Fechadas")}</span>
+              {depoisDeMontar && typeof countFor.closed === "number" && (
+                <span className="text-xs tabular-nums text-text-muted">{countFor.closed}</span>
+              )}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => onChange(comAba(value, "archived"))}
+              className="justify-between"
+            >
+              <span>{t("Arquivadas")}</span>
+              {depoisDeMontar && typeof countFor.archived === "number" && (
+                <span className="text-xs tabular-nums text-text-muted">{countFor.archived}</span>
+              )}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={value.onlyGroups ?? false}
+              onCheckedChange={() => onChange({ ...value, onlyGroups: !value.onlyGroups })}
+            >
+              {t("Grupos")}
+            </DropdownMenuCheckboxItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  );
+}

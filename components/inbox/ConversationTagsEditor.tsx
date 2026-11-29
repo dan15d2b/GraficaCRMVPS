@@ -1,0 +1,242 @@
+"use client";
+import { useState, Fragment } from "react";
+import { useT } from "@/hooks/i18n/useT";
+import { ChipDeEtiqueta } from "@/components/tags/ChipDeEtiqueta";
+import { PontoDaEtiqueta } from "@/components/tags/PontoDaEtiqueta";
+import { SeletorDeCorDaEtiqueta } from "@/components/tags/SeletorDeCorDaEtiqueta";
+import { DialogoDeNovaEtiqueta } from "@/components/tags/DialogoDeNovaEtiqueta";
+import { useCoresDasEtiquetas } from "@/components/tags/CoresDasEtiquetas";
+import { chaveDaEtiqueta } from "@/lib/tags/cor-da-etiqueta";
+import { useAuth } from "@/hooks/auth/AuthProvider";
+import { ROLE_RANK } from "@/lib/auth/types";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { X, Plus, ArrowsClockwise } from "@/lib/ui/icons";
+import {
+  useUpdateConversationTags,
+  useConversationTagVocabulary,
+} from "@/hooks/inbox/useConversationTags";
+import { useDefinirCorDaEtiqueta } from "@/hooks/tags/useDefinirCorDaEtiqueta";
+import { sugestoesDeEtiqueta, etiquetaExistentePara } from "@/lib/contacts/etiquetas";
+
+interface Props {
+  conversationId: string;
+  orgId: string;
+  tags: string[];
+  onSync?: () => void;
+  syncing?: boolean;
+}
+
+/** G3-05: aplica/remove tags de atendimento na conversa, com sugestão canônica. */
+export function ConversationTagsEditor({
+  conversationId,
+  orgId,
+  tags,
+  onSync,
+  syncing = false,
+}: Props) {
+  const t = useT();
+  const [draft, setDraft] = useState("");
+  // Issue #2718 — tom escolhido ANTES do "+": a etiqueta nasce colorida.
+  const [cor, setCor] = useState<string | null>(null);
+  const mutation = useUpdateConversationTags();
+  const { definirCor } = useDefinirCorDaEtiqueta();
+  const { data: vocabulary, isError: erroNoVocabulario } = useConversationTagVocabulary(orgId);
+  // #2855 — com texto, pergunta também ao vocabulário inteiro (curado + em uso).
+  // Sem texto é a MESMA chave da linha acima: uma requisição só.
+  const { data: encontradas, isError: erroNaBusca } = useConversationTagVocabulary(orgId, draft.trim());
+  const vocabularyError = erroNoVocabulario || erroNaBusca;
+  // A cor de quem JÁ está na conversa vem do MESMO mapa que o chip usa (#2771):
+  // uma leitura só, e o gatilho abre já com o tom atual marcado.
+  const cores = useCoresDasEtiquetas();
+  // #2789 — a sugestão escolhida, enquanto o diálogo está aberto. `null` = fechado.
+  // `corInicial` é o tom que o diálogo MOSTROU ao abrir: confirmar compara com
+  // ele, não com o mapa ao vivo, que pode chegar depois e não foi visto.
+  const [sugestao, setSugestao] = useState<{ tag: string; corInicial: string | null } | null>(null);
+  const { activeOrg } = useAuth();
+  // A mesma régua do SeletorDeCorDaEtiqueta: a rota exige manager + MFA, então
+  // para quem ela recusaria o clique continua DIRETO (#2718).
+  const podeDefinirCor =
+    !!activeOrg && ROLE_RANK[activeOrg.role] >= ROLE_RANK.manager;
+
+  /**
+   * O vocabulário que este editor conhece: o da organização (as MAIS usadas
+   * primeiro, ordem que a rota entrega) e, com texto digitado, o que a busca no
+   * vocabulário inteiro achou — sem repetir, e DEPOIS das em uso (#2855, #3180).
+   */
+  const conhecidas = [
+    ...new Set([...(vocabulary ?? []), ...(draft.trim() ? (encontradas ?? []) : [])]),
+  ];
+
+  // Normalização espelha o Zod do PATCH (trim+lowercase); dedup no set.
+  function apply(next: string[]) {
+    mutation.mutate({ conversation_id: conversationId, tags: next });
+  }
+
+  /** Aplica a etiqueta existente (originada do WhatsApp). */
+  function criar(raw: string, escolhida: string | null): string | null {
+    // Apenas etiquetas já conhecidas (sincronizadas do WhatsApp) podem ser aplicadas
+    const tag = etiquetaExistentePara(conhecidas, raw);
+    if (!tag || tags.includes(tag) || tags.length >= 20) return null;
+    apply([...tags, tag]);
+    if (escolhida) void definirCor(tag, escolhida);
+    return tag;
+  }
+
+  /** Caminho DIGITADO: consome o tom escolhido no gatilho 🎨 e limpa o rascunho. */
+  function add(raw: string) {
+    if (criar(raw, cor)) {
+      setDraft("");
+      setCor(null);
+    }
+  }
+
+  function remove(tag: string) {
+    apply(tags.filter((v) => v !== tag));
+  }
+
+  // #3180 — o texto digitado ENTRA no filtro: a mesma chave larga da busca
+  // (`lib/contacts/etiquetas`), sem caixa e sem acento, casando no MEIO da
+  // palavra. Sem texto, as sugestões saem na ordem da FONTE — e a fonte
+  // (`GET /api/v1/conversation-tags`) entrega as mais usadas primeiro
+  // (`uso_em_conversas`), não as oito primeiras do alfabeto.
+  const suggestions = sugestoesDeEtiqueta({
+    conhecidas,
+    selecionadas: tags,
+    digitado: draft,
+  });
+
+
+  return (
+    <section>
+      <h3 className="text-xs font-semibold text-text">
+        {t("Tags da conversa")}
+      </h3>
+
+      <div className="mt-2 flex flex-wrap gap-1">
+        {tags.length > 0 ? (
+          tags.map((tag) => (
+            <Fragment key={tag}>
+              <ChipDeEtiqueta tag={tag} className="h-5 gap-1 px-1.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => remove(tag)}
+                  disabled={mutation.isPending}
+                  aria-label={`${t("Remover tag")} ${tag}`}
+                  className="rounded-sm hover:text-destructive"
+                >
+                  <X size={10} weight="bold" aria-hidden />
+                </button>
+              </ChipDeEtiqueta>
+              {/* #2771 — mesma paleta, mesmo caminho do editor do contato. */}
+              <SeletorDeCorDaEtiqueta
+                cor={cores[chaveDaEtiqueta(tag)] ?? null}
+                onChange={(tom) => void definirCor(tag, tom)}
+                tag={tag}
+                rotulo={`${t("Cor da etiqueta")} ${tag}`}
+                disabled={mutation.isPending}
+              />
+            </Fragment>
+          ))
+        ) : (
+          <div className="flex w-full items-center justify-between py-1">
+            <span className="text-xs text-muted-foreground">{t("Sem tags.")}</span>
+            {onSync && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onSync}
+                disabled={syncing}
+                className="h-6 gap-1 px-2 text-[11px] text-text-muted hover:text-foreground"
+                title={t("Puxar etiquetas já existentes no WhatsApp")}
+              >
+                <ArrowsClockwise size={11} className={syncing ? "animate-spin text-primary" : ""} />
+                <span>{syncing ? t("Buscando...") : t("Puxar do WhatsApp")}</span>
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-2 flex gap-1">
+        <Input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add(draft);
+            }
+          }}
+          placeholder={t("Buscar etiqueta do WhatsApp…")}
+          maxLength={40}
+          disabled={mutation.isPending || tags.length >= 20}
+          className="h-7 text-xs"
+          aria-label={t("Buscar etiqueta do WhatsApp")}
+        />
+        <SeletorDeCorDaEtiqueta
+          cor={cor}
+          onChange={setCor}
+          tag={draft.trim() || undefined}
+          disabled={mutation.isPending || tags.length >= 20}
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-11 min-w-11 px-2 lg:h-7 lg:min-w-0"
+          onClick={() => add(draft)}
+          disabled={mutation.isPending || !draft.trim() || tags.length >= 20}
+          aria-label={t("Adicionar tag")}
+        >
+          <Plus size={12} weight="regular" aria-hidden />
+        </Button>
+      </div>
+
+      {vocabularyError && <p role="alert" className="text-xs text-destructive">{t("Não foi possível carregar as tags.")}</p>}
+      {suggestions.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {suggestions.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() =>
+                podeDefinirCor
+                  ? setSugestao({ tag, corInicial: cores[chaveDaEtiqueta(tag)] ?? null })
+                  : add(tag)
+              }
+              disabled={mutation.isPending || tags.length >= 20}
+              className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2 py-0.5 text-[10px] text-muted-foreground hover:border-solid hover:text-foreground disabled:opacity-50"
+            >
+              <PontoDaEtiqueta tag={tag} />
+              + {tag}
+            </button>
+          ))}
+        </div>
+      )}
+      {draft.trim() && suggestions.length === 0 && (
+        <p className="mt-1 text-[11px] text-text-subtle italic">
+          {t("Apenas etiquetas criadas no WhatsApp podem ser usadas.")}
+        </p>
+      )}
+
+      {/* Montado só com a sugestão escolhida: cada abertura nasce com o tom do
+          vocabulário pré-marcado, sem estado herdado da abertura anterior. */}
+      {sugestao ? (
+        <DialogoDeNovaEtiqueta
+          tag={sugestao.tag}
+          corInicial={sugestao.corInicial}
+          onFechar={() => setSugestao(null)}
+          onConfirmar={(tom) => {
+            // No diálogo, `null` é "Sem cor" escolhido de propósito: a cor do
+            // vocabulário só é regravada quando a escolha difere da que foi mostrada.
+            const gravada = criar(sugestao.tag, null);
+            if (gravada && tom !== sugestao.corInicial) void definirCor(gravada, tom);
+            setSugestao(null);
+          }}
+          disabled={mutation.isPending}
+        />
+      ) : null}
+    </section>
+  );
+}
