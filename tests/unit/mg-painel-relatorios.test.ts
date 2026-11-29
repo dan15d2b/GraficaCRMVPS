@@ -45,38 +45,52 @@ const USER_ID = "22222222-2222-4222-8222-222222222222";
 
 type Row = Record<string, unknown>;
 
-function createMockSupabase(tables: Record<string, Row[]>) {
+interface QueryCall {
+  table: string;
+  op: string;
+  args: unknown[];
+}
+
+function createMockSupabase(tables: Record<string, Row[]>, queryLog: QueryCall[] = []) {
   return {
     from(table: string) {
       let rows = [...(tables[table] ?? [])];
       const builder: Record<string, unknown> = {
-        select() {
+        select(...args: unknown[]) {
+          queryLog.push({ table, op: "select", args });
           return builder;
         },
         eq(col: string, val: unknown) {
+          queryLog.push({ table, op: "eq", args: [col, val] });
           rows = rows.filter((r) => r[col] === val);
           return builder;
         },
         neq(col: string, val: unknown) {
+          queryLog.push({ table, op: "neq", args: [col, val] });
           rows = rows.filter((r) => r[col] !== val);
           return builder;
         },
         in(col: string, vals: unknown[]) {
+          queryLog.push({ table, op: "in", args: [col, vals] });
           rows = rows.filter((r) => vals.includes(r[col]));
           return builder;
         },
         gte(col: string, val: unknown) {
+          queryLog.push({ table, op: "gte", args: [col, val] });
           rows = rows.filter((r) => String(r[col] ?? "") >= String(val));
           return builder;
         },
         lte(col: string, val: unknown) {
+          queryLog.push({ table, op: "lte", args: [col, val] });
           rows = rows.filter((r) => String(r[col] ?? "") <= String(val));
           return builder;
         },
-        order() {
+        order(...args: unknown[]) {
+          queryLog.push({ table, op: "order", args });
           return builder;
         },
         limit(n: number) {
+          queryLog.push({ table, op: "limit", args: [n] });
           rows = rows.slice(0, n);
           return builder;
         },
@@ -189,8 +203,6 @@ function makeSeedTables(): Record<string, Row[]> {
             {
               tituloServico: "Banner Lona",
               quantidade: 10,
-              custoTotal: 600,
-              valorTotal: 1000,
             },
           ],
         },
@@ -212,11 +224,42 @@ function makeSeedTables(): Record<string, Row[]> {
             {
               tituloServico: "Catálogo Offset",
               quantidade: 500,
-              custoTotal: 1100,
-              valorTotal: 2000,
+            },
+            {
+              tituloServico: "Folder 2 Dobras",
+              quantidade: 1000,
             },
           ],
         },
+      },
+    ],
+    mg_orcamento_itens: [
+      {
+        id: "oi-1",
+        organization_id: ORG_ID,
+        orcamento_id: "orc-1",
+        titulo_servico: "Banner Lona",
+        quantidade: 10,
+        custo_total: 600,
+        valor_total: 1000,
+      },
+      {
+        id: "oi-2",
+        organization_id: ORG_ID,
+        orcamento_id: "orc-2",
+        titulo_servico: "Catálogo Offset",
+        quantidade: 500,
+        custo_total: 800,
+        valor_total: 1500,
+      },
+      {
+        id: "oi-3",
+        organization_id: ORG_ID,
+        orcamento_id: "orc-2",
+        titulo_servico: "Folder 2 Dobras",
+        quantidade: 1000,
+        custo_total: 300,
+        valor_total: 500,
       },
     ],
     mg_insumos_estoque: [
@@ -428,10 +471,14 @@ describe("Task 8 — Painel Integrado, Relatórios da Gráfica e Bootstrap Windo
       user: { id: USER_ID, is_platform_admin: false, support: null },
       org: { orgId: ORG_ID, role: "manager" },
     });
-    hoisted.createClient.mockResolvedValue(createMockSupabase(makeSeedTables()));
+    const queryLog: QueryCall[] = [];
+    hoisted.createClient.mockResolvedValue(createMockSupabase(makeSeedTables(), queryLog));
 
+    const monthPrefix = new Date().toISOString().slice(0, 7);
     const okRes = await getRelatoriosRoute(
-      new NextRequest("http://localhost/api/v1/mg/relatorios"),
+      new NextRequest(
+        `http://localhost/api/v1/mg/relatorios?de=${monthPrefix}-01&ate=${monthPrefix}-28`,
+      ),
     );
     expect(okRes.status).toBe(200);
     const json = await okRes.json();
@@ -440,6 +487,50 @@ describe("Task 8 — Painel Integrado, Relatórios da Gráfica e Bootstrap Windo
     expect(rel.resumoComercial.totalOrcamentos).toBe(2);
     expect(rel.resumoComercial.aprovadosCount).toBe(1);
     expect(rel.resumoComercial.faturamentoAprovado).toBe(2000);
+
+    // Margem por produto lida de mg_orcamento_itens (payload_json.itens não possui valorTotal/custoTotal)
+    expect(rel.margemPorProduto).toEqual([
+      {
+        produto: "Catálogo Offset",
+        orcamentosCount: 1,
+        quantidadeTotal: 500,
+        faturamento: 1500,
+        custoTotal: 800,
+        lucroLiquido: 700,
+        margemPct: 46.7,
+      },
+      {
+        produto: "Folder 2 Dobras",
+        orcamentosCount: 1,
+        quantidadeTotal: 1000,
+        faturamento: 500,
+        custoTotal: 300,
+        lucroLiquido: 200,
+        margemPct: 40,
+      },
+    ]);
+
+    // Verifica que .gte/.lte e .limit(5000) foram enviados ao Supabase nas consultas
+    expect(queryLog).toContainEqual({
+      table: "mg_orcamentos",
+      op: "gte",
+      args: ["created_at", `${monthPrefix}-01T00:00:00.000Z`],
+    });
+    expect(queryLog).toContainEqual({
+      table: "mg_orcamentos",
+      op: "lte",
+      args: ["created_at", `${monthPrefix}-28T23:59:59.999Z`],
+    });
+    expect(queryLog).toContainEqual({ table: "mg_orcamentos", op: "limit", args: [5000] });
+    expect(queryLog).toContainEqual({ table: "mg_estoque_movimentacoes", op: "gte", args: ["created_at", `${monthPrefix}-01T00:00:00.000Z`] });
+    expect(queryLog).toContainEqual({ table: "mg_documentos_fiscais", op: "lte", args: ["created_at", `${monthPrefix}-28T23:59:59.999Z`] });
+    expect(queryLog).toContainEqual({ table: "mg_financeiro_lancamentos", op: "limit", args: [5000] });
+    expect(queryLog).toContainEqual({
+      table: "mg_orcamento_itens",
+      op: "in",
+      args: ["orcamento_id", ["orc-2"]],
+    });
+
     expect(rel.margemPorVendedor.length).toBeGreaterThan(0);
     expect(rel.consumoEstoque.length).toBe(1);
     expect(rel.consumoEstoque[0].itemNome).toBe("Lona 440g Brilho");

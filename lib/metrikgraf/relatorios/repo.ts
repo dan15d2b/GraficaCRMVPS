@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
+import { buscaEmLotes } from "@/lib/supabase/em-lotes";
 
 export interface DashboardMaquinaOcupacao {
   id: string;
@@ -321,38 +322,46 @@ export async function obterResumoPainelGraficaOrg(
     ? "id, status, valor_total, custo_total, lucro_liquido, margem_lucro_pct"
     : "id, status, valor_total";
 
+  const QUERY_LIMIT = 5000;
+
   const [osRes, maqRes, orcRes, insRes, subRes, finRes] = await Promise.all([
     supabase
       .from("mg_ordens_servico")
       .select("id, etapa_kanban, prazo_entrega, valor_total, snapshot_producao_json")
       .eq("organization_id", orgId)
-      .eq("ativo", true),
+      .eq("ativo", true)
+      .limit(QUERY_LIMIT),
     supabase
       .from("mg_maquinas")
       .select("id, preset_origem_codigo, nome, categoria, horas_mes_referencia")
       .eq("organization_id", orgId)
       .eq("ativo", true)
-      .order("nome"),
+      .order("nome")
+      .limit(QUERY_LIMIT),
     supabase
       .from("mg_orcamentos")
       .select(orcColumns)
       .eq("organization_id", orgId)
-      .eq("ativo", true),
+      .eq("ativo", true)
+      .limit(QUERY_LIMIT),
     supabase
       .from("mg_insumos_estoque")
       .select("id, nome, unidade, estoque_atual, estoque_minimo")
       .eq("organization_id", orgId)
-      .eq("ativo", true),
+      .eq("ativo", true)
+      .limit(QUERY_LIMIT),
     supabase
       .from("mg_substratos")
       .select("id, nome, unidade_consumo, estoque_atual, estoque_minimo")
       .eq("organization_id", orgId)
-      .eq("ativo", true),
+      .eq("ativo", true)
+      .limit(QUERY_LIMIT),
     podeVerFinanceiroCustos
       ? supabase
           .from("mg_financeiro_lancamentos")
           .select("id, tipo, status, valor_bruto, valor_liquido, data_emissao, data_vencimento, pago_em")
           .eq("organization_id", orgId)
+          .limit(QUERY_LIMIT)
       : Promise.resolve({ data: null, error: null }),
   ]);
 
@@ -551,62 +560,104 @@ export async function obterRelatoriosGraficaOrg(
   orgId: string,
   filtros: RelatoriosGraficaFiltros = {},
 ): Promise<RelatoriosGraficaPayload> {
-  const [orcRes, osRes, movRes, ccRes, despRes, maqRes, finRes, docRes] = await Promise.all([
-    supabase
-      .from("mg_orcamentos")
-      .select(
-        "id, codigo_exibicao, cliente_nome, vendedor_nome, status, custo_total, valor_total, lucro_liquido, margem_lucro_pct, payload_json, created_at",
-      )
-      .eq("organization_id", orgId)
-      .eq("ativo", true)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("mg_ordens_servico")
-      .select(
-        "id, codigo_exibicao, titulo_servico, cliente_snapshot_json, etapa_kanban, prazo_entrega, valor_total, snapshot_producao_json, created_at",
-      )
-      .eq("organization_id", orgId)
-      .eq("ativo", true)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("mg_estoque_movimentacoes")
-      .select("id, entidade_tipo, item_nome, tipo, quantidade, custo_unitario, created_at")
-      .eq("organization_id", orgId)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("mg_rkw_centros_custo")
-      .select(
-        "id, codigo, nome, tipo_centro, horas_produtivas_mes, custo_direto_mensal, custo_indireto_rateado, custo_hora_rkw_calculado",
-      )
-      .eq("organization_id", orgId)
-      .eq("ativo", true)
-      .order("codigo"),
-    supabase
-      .from("mg_rkw_despesas_mensais")
-      .select("id, valor_mensal")
-      .eq("organization_id", orgId)
-      .eq("ativo", true),
-    supabase
-      .from("mg_maquinas")
-      .select("id, preset_origem_codigo, nome, categoria, horas_mes_referencia, custo_hora_rkw_efetivo")
-      .eq("organization_id", orgId)
-      .eq("ativo", true)
-      .order("nome"),
-    supabase
-      .from("mg_financeiro_lancamentos")
-      .select("id, tipo, status, valor_bruto, valor_liquido, data_emissao, data_vencimento, pago_em")
-      .eq("organization_id", orgId),
-    supabase
-      .from("mg_documentos_fiscais")
-      .select(
-        "id, tipo_documento, numero, serie, cliente_nome, os_codigo, valor_total, status, created_at",
-      )
-      .eq("organization_id", orgId)
-      .order("created_at", { ascending: false }),
-  ]);
+  const QUERY_LIMIT = 5000;
+  const { de, ate } = filtros;
+  const deStart = de ? `${de}T00:00:00.000Z` : undefined;
+  const ateEnd = ate ? `${ate}T23:59:59.999Z` : undefined;
+
+  let orcQuery = supabase
+    .from("mg_orcamentos")
+    .select(
+      "id, codigo_exibicao, cliente_nome, vendedor_nome, status, custo_total, valor_total, lucro_liquido, margem_lucro_pct, payload_json, created_at",
+    )
+    .eq("organization_id", orgId)
+    .eq("ativo", true);
+  if (deStart) orcQuery = orcQuery.gte("created_at", deStart);
+  if (ateEnd) orcQuery = orcQuery.lte("created_at", ateEnd);
+  orcQuery = orcQuery.order("created_at", { ascending: false }).limit(QUERY_LIMIT);
+
+  let osQuery = supabase
+    .from("mg_ordens_servico")
+    .select(
+      "id, codigo_exibicao, titulo_servico, cliente_snapshot_json, etapa_kanban, prazo_entrega, valor_total, snapshot_producao_json, created_at",
+    )
+    .eq("organization_id", orgId)
+    .eq("ativo", true);
+  if (deStart) osQuery = osQuery.gte("created_at", deStart);
+  if (ateEnd) osQuery = osQuery.lte("created_at", ateEnd);
+  osQuery = osQuery.order("created_at", { ascending: false }).limit(QUERY_LIMIT);
+
+  const osAtivasQuery =
+    deStart || ateEnd
+      ? supabase
+          .from("mg_ordens_servico")
+          .select("id, etapa_kanban, snapshot_producao_json")
+          .eq("organization_id", orgId)
+          .eq("ativo", true)
+          .neq("etapa_kanban", "entregue")
+          .limit(QUERY_LIMIT)
+      : null;
+
+  let movQuery = supabase
+    .from("mg_estoque_movimentacoes")
+    .select("id, entidade_tipo, item_nome, tipo, quantidade, custo_unitario, created_at")
+    .eq("organization_id", orgId);
+  if (deStart) movQuery = movQuery.gte("created_at", deStart);
+  if (ateEnd) movQuery = movQuery.lte("created_at", ateEnd);
+  movQuery = movQuery.order("created_at", { ascending: false }).limit(QUERY_LIMIT);
+
+  let docQuery = supabase
+    .from("mg_documentos_fiscais")
+    .select(
+      "id, tipo_documento, numero, serie, cliente_nome, os_codigo, valor_total, status, created_at",
+    )
+    .eq("organization_id", orgId);
+  if (deStart) docQuery = docQuery.gte("created_at", deStart);
+  if (ateEnd) docQuery = docQuery.lte("created_at", ateEnd);
+  docQuery = docQuery.order("created_at", { ascending: false }).limit(QUERY_LIMIT);
+
+  const [orcRes, osRes, osAtivasRes, movRes, ccRes, despRes, maqRes, finRes, docRes] =
+    await Promise.all([
+      orcQuery,
+      osQuery,
+      osAtivasQuery ?? Promise.resolve({ data: null, error: null }),
+      movQuery,
+      supabase
+        .from("mg_rkw_centros_custo")
+        .select(
+          "id, codigo, nome, tipo_centro, horas_produtivas_mes, custo_direto_mensal, custo_indireto_rateado, custo_hora_rkw_calculado",
+        )
+        .eq("organization_id", orgId)
+        .eq("ativo", true)
+        .order("codigo")
+        .limit(QUERY_LIMIT),
+      supabase
+        .from("mg_rkw_despesas_mensais")
+        .select("id, valor_mensal")
+        .eq("organization_id", orgId)
+        .eq("ativo", true)
+        .limit(QUERY_LIMIT),
+      supabase
+        .from("mg_maquinas")
+        .select(
+          "id, preset_origem_codigo, nome, categoria, horas_mes_referencia, custo_hora_rkw_efetivo",
+        )
+        .eq("organization_id", orgId)
+        .eq("ativo", true)
+        .order("nome")
+        .limit(QUERY_LIMIT),
+      supabase
+        .from("mg_financeiro_lancamentos")
+        .select("id, tipo, status, valor_bruto, valor_liquido, data_emissao, data_vencimento, pago_em")
+        .eq("organization_id", orgId)
+        .order("data_vencimento", { ascending: false })
+        .limit(QUERY_LIMIT),
+      docQuery,
+    ]);
 
   if (orcRes.error) throwPgError(orcRes.error, "consultar orçamentos do relatório");
   if (osRes.error) throwPgError(osRes.error, "consultar ordens de serviço do relatório");
+  if (osAtivasRes.error) throwPgError(osAtivasRes.error, "consultar O.S. ativas do relatório");
   if (movRes.error) throwPgError(movRes.error, "consultar movimentações de estoque do relatório");
   if (ccRes.error) throwPgError(ccRes.error, "consultar centros de custo RKW do relatório");
   if (despRes.error) throwPgError(despRes.error, "consultar despesas RKW do relatório");
@@ -614,7 +665,6 @@ export async function obterRelatoriosGraficaOrg(
   if (finRes.error) throwPgError(finRes.error, "consultar financeiro do relatório");
   if (docRes.error) throwPgError(docRes.error, "consultar documentos fiscais do relatório");
 
-  const { de, ate } = filtros;
   const nowMs = Date.now();
 
   const orcRows = ((orcRes.data ?? []) as Array<Record<string, unknown>>).filter((o) =>
@@ -625,6 +675,30 @@ export async function obterRelatoriosGraficaOrg(
     return st === "aprovado" || st === "convertido_os";
   });
   const convertidosCount = orcRows.filter((o) => String(o.status ?? "") === "convertido_os").length;
+
+  const approvedOrcIds = aprovados.map((o) => String(o.id)).filter(Boolean);
+  const itensByOrcId = new Map<string, Array<Record<string, unknown>>>();
+  if (approvedOrcIds.length > 0) {
+    const { data: orcItensRows, error: orcItensErr } = await buscaEmLotes(
+      approvedOrcIds,
+      (lote) =>
+        supabase
+          .from("mg_orcamento_itens")
+          .select("orcamento_id, titulo_servico, quantidade, custo_total, valor_total")
+          .eq("organization_id", orgId)
+          .in("orcamento_id", lote),
+    );
+    if (orcItensErr) {
+      throwPgError(orcItensErr, "consultar itens de orçamentos do relatório");
+    }
+    for (const row of orcItensRows as Array<Record<string, unknown>>) {
+      const orcId = String(row.orcamento_id ?? "");
+      if (!orcId) continue;
+      const arr = itensByOrcId.get(orcId) ?? [];
+      arr.push(row);
+      itensByOrcId.set(orcId, arr);
+    }
+  }
 
   const faturamentoAprovado = round2(
     aprovados.reduce((acc, o) => acc + Number(o.valor_total ?? 0), 0),
@@ -657,12 +731,40 @@ export async function obterRelatoriosGraficaOrg(
     };
   });
 
-  // Margem por produto (itens dos orçamentos aprovados/convertidos)
+  // Margem por produto (prioriza linhas reais de mg_orcamento_itens; fallback para payload_json.itens ou rateio)
   const produtoAgg = new Map<
     string,
     { orcamentosCount: number; quantidadeTotal: number; faturamento: number; custoTotal: number }
   >();
+  const addProdutoAgg = (produto: string, qty: number, faturamento: number, custoTotal: number) => {
+    const prev = produtoAgg.get(produto) ?? {
+      orcamentosCount: 0,
+      quantidadeTotal: 0,
+      faturamento: 0,
+      custoTotal: 0,
+    };
+    produtoAgg.set(produto, {
+      orcamentosCount: prev.orcamentosCount + 1,
+      quantidadeTotal: prev.quantidadeTotal + qty,
+      faturamento: prev.faturamento + faturamento,
+      custoTotal: prev.custoTotal + custoTotal,
+    });
+  };
+
   for (const o of aprovados) {
+    const orcId = String(o.id);
+    const dbItens = itensByOrcId.get(orcId) ?? [];
+    if (dbItens.length > 0) {
+      for (const it of dbItens) {
+        const produto = String(it.titulo_servico ?? "Serviço Gráfico").trim() || "Serviço Gráfico";
+        const qty = Math.max(0, Number(it.quantidade ?? 1));
+        const itVal = Number(it.valor_total ?? 0);
+        const itCusto = Number(it.custo_total ?? 0);
+        addProdutoAgg(produto, qty, itVal, itCusto);
+      }
+      continue;
+    }
+
     const payload = parseJsonObject(o.payload_json);
     const itens = Array.isArray(payload.itens)
       ? (payload.itens as Array<Record<string, unknown>>)
@@ -671,39 +773,28 @@ export async function obterRelatoriosGraficaOrg(
     const orcCusto = Number(o.custo_total ?? 0);
 
     if (itens.length === 0) {
-      const label = "Serviço Gráfico";
-      const prev = produtoAgg.get(label) ?? {
-        orcamentosCount: 0,
-        quantidadeTotal: 0,
-        faturamento: 0,
-        custoTotal: 0,
-      };
-      produtoAgg.set(label, {
-        orcamentosCount: prev.orcamentosCount + 1,
-        quantidadeTotal: prev.quantidadeTotal + 1,
-        faturamento: prev.faturamento + orcValor,
-        custoTotal: prev.custoTotal + orcCusto,
-      });
+      addProdutoAgg("Serviço Gráfico", 1, orcValor, orcCusto);
       continue;
     }
 
+    const hasExplicitTotals = itens.some(
+      (it) =>
+        Number(it.valorTotal ?? it.valor_total ?? 0) > 0 ||
+        Number(it.custoTotal ?? it.custo_total ?? 0) > 0,
+    );
+    const rateioVal = itens.length > 0 ? orcValor / itens.length : 0;
+    const rateioCusto = itens.length > 0 ? orcCusto / itens.length : 0;
+
     for (const it of itens) {
-      const produto = String(it.tituloServico ?? it.titulo_servico ?? "Serviço Gráfico").trim() || "Serviço Gráfico";
+      const produto =
+        String(it.tituloServico ?? it.titulo_servico ?? "Serviço Gráfico").trim() ||
+        "Serviço Gráfico";
       const qty = Math.max(0, Number(it.quantidade ?? 1));
-      const itVal = Number(it.valorTotal ?? it.valor_total ?? 0);
-      const itCusto = Number(it.custoTotal ?? it.custo_total ?? 0);
-      const prev = produtoAgg.get(produto) ?? {
-        orcamentosCount: 0,
-        quantidadeTotal: 0,
-        faturamento: 0,
-        custoTotal: 0,
-      };
-      produtoAgg.set(produto, {
-        orcamentosCount: prev.orcamentosCount + 1,
-        quantidadeTotal: prev.quantidadeTotal + qty,
-        faturamento: prev.faturamento + itVal,
-        custoTotal: prev.custoTotal + itCusto,
-      });
+      const itVal = hasExplicitTotals ? Number(it.valorTotal ?? it.valor_total ?? 0) : rateioVal;
+      const itCusto = hasExplicitTotals
+        ? Number(it.custoTotal ?? it.custo_total ?? 0)
+        : rateioCusto;
+      addProdutoAgg(produto, qty, itVal, itCusto);
     }
   }
 
@@ -854,7 +945,10 @@ export async function obterRelatoriosGraficaOrg(
     .sort((a, b) => b.custoTotal - a.custoTotal || b.quantidadeConsumida - a.quantidadeConsumida);
 
   // RKW & Máquinas (usando O.S. ativas para ocupação)
-  const activeOsAll = allOsRows.filter((o) => String(o.etapa_kanban ?? "") !== "entregue");
+  const activeOsAll =
+    osAtivasRes.data !== null
+      ? (osAtivasRes.data as Array<Record<string, unknown>>)
+      : allOsRows.filter((o) => String(o.etapa_kanban ?? "") !== "entregue");
   const maqAggs = buildMachineOccupancy(
     (maqRes.data ?? []) as Array<Record<string, unknown>>,
     activeOsAll,
