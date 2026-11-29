@@ -16,7 +16,9 @@ import {
 import { toast } from "sonner";
 import { ZeniteImporterPanel } from "@/components/metrikgraf/importador/ZeniteImporterPanel";
 import { PillNav } from "@/components/metrikgraf/ui/MotionPrimitives";
+import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
 import { useT } from "@/hooks/i18n/useT";
+import { apiClient } from "@/lib/api/client";
 import { resolveMachineFamily, resolveSubstrateFamily } from "@/lib/metrikgraf/catalog/categories";
 import {
   MG_PRESETS_MAQUINAS,
@@ -93,27 +95,27 @@ export function OnboardingGraficaView() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/v1/mg/onboarding", { cache: "no-store" })
-      .then(async (res) => {
-        const json = (await res.json()) as { ok: boolean; data?: OnboardingStatusPayload };
-        if (!active || !res.ok || !json.ok || !json.data) return;
-        setAlreadyDone(Boolean(json.data.onboardingConcluido));
-        setContagens(json.data.contagens);
+    apiClient
+      .get<{ data: OnboardingStatusPayload }>("/api/v1/mg/onboarding")
+      .then(({ data }) => {
+        if (!active || !data) return;
+        setAlreadyDone(Boolean(data.onboardingConcluido));
+        setContagens(data.contagens);
         setEmpresa((prev) => ({
           ...prev,
-          nomeFantasia: json.data!.empresa.nomeFantasia ?? prev.nomeFantasia,
-          razaoSocial: json.data!.empresa.razaoSocial ?? prev.razaoSocial,
-          cnpj: json.data!.empresa.cnpj ?? prev.cnpj,
-          inscricaoEstadual: json.data!.empresa.inscricaoEstadual ?? prev.inscricaoEstadual,
-          inscricaoMunicipal: json.data!.empresa.inscricaoMunicipal ?? prev.inscricaoMunicipal,
-          cnae: json.data!.empresa.cnae ?? prev.cnae,
-          regimeTributario: json.data!.empresa.regimeTributario ?? prev.regimeTributario,
-          cep: json.data!.empresa.cep ?? prev.cep,
-          cidade: json.data!.empresa.cidade ?? prev.cidade,
-          uf: json.data!.empresa.uf ?? prev.uf,
-          emailComercial: json.data!.empresa.emailComercial ?? prev.emailComercial,
-          fiscalProvedor: json.data!.empresa.fiscalProvedor ?? prev.fiscalProvedor,
-          boletoProvedor: json.data!.empresa.boletoProvedor ?? prev.boletoProvedor,
+          nomeFantasia: data.empresa.nomeFantasia ?? prev.nomeFantasia,
+          razaoSocial: data.empresa.razaoSocial ?? prev.razaoSocial,
+          cnpj: data.empresa.cnpj ?? prev.cnpj,
+          inscricaoEstadual: data.empresa.inscricaoEstadual ?? prev.inscricaoEstadual,
+          inscricaoMunicipal: data.empresa.inscricaoMunicipal ?? prev.inscricaoMunicipal,
+          cnae: data.empresa.cnae ?? prev.cnae,
+          regimeTributario: data.empresa.regimeTributario ?? prev.regimeTributario,
+          cep: data.empresa.cep ?? prev.cep,
+          cidade: data.empresa.cidade ?? prev.cidade,
+          uf: data.empresa.uf ?? prev.uf,
+          emailComercial: data.empresa.emailComercial ?? prev.emailComercial,
+          fiscalProvedor: data.empresa.fiscalProvedor ?? prev.fiscalProvedor,
+          boletoProvedor: data.empresa.boletoProvedor ?? prev.boletoProvedor,
         }));
       })
       .catch(() => null);
@@ -189,51 +191,41 @@ export function OnboardingGraficaView() {
   const handleFinishCleanSetup = async () => {
     setSubmitting(true);
     try {
-      const res = await fetch("/api/v1/mg/onboarding", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "wizard",
-          markCompleted: true,
-          empresa,
-          selectedMachineCodes: selectedMachines,
-          selectedSubstrateCodes: selectedSubstrates,
-          importAllFinishes,
-          selectedProductCodes: selectedProdutos,
-          seedRkwModel,
-        }),
-      });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: {
+      const { data: d } = await apiClient.post<{
+        data: {
           machinesImported: number;
           substratesImported: number;
           finishesImported: number;
           productsImported: number;
           rkwSeeded: boolean;
         };
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.ok || !json.data) {
-        toast.error(json.error?.message ?? t("Erro ao concluir setup inicial da Gráfica."));
-        return;
-      }
-      const d = json.data;
+      }>("/api/v1/mg/onboarding", {
+        mode: "wizard",
+        markCompleted: true,
+        empresa,
+        selectedMachineCodes: selectedMachines,
+        selectedSubstrateCodes: selectedSubstrates,
+        importAllFinishes,
+        selectedProductCodes: selectedProdutos,
+        seedRkwModel,
+      });
       toast.success(
         `${t("Gráfica configurada:")} ${d.machinesImported} ${t("máquina(s)")}, ${d.substratesImported} ${t("substrato(s)")}, ${d.finishesImported} ${t("acabamento(s)")} ${t("e")} ${d.productsImported} ${t("produto(s)")}.`
       );
       router.push("/app/orcamentos");
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao concluir setup inicial da Gráfica.")));
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleSkipForNow = async () => {
-    await fetch("/api/v1/mg/onboarding", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "skip" }),
-    }).catch(() => null);
+    try {
+      await apiClient.post("/api/v1/mg/onboarding", { mode: "skip" });
+    } catch {
+      /* pular setup continua para /app/orcamentos mesmo em falha transitória */
+    }
     router.push("/app/orcamentos");
   };
 

@@ -31,7 +31,9 @@ import {
   MaquinaRkwModal,
 } from "@/components/metrikgraf/rkw/RkwModals";
 import { CountUp, PillNav, SpotlightCard } from "@/components/metrikgraf/ui/MotionPrimitives";
+import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
 import { useT } from "@/hooks/i18n/useT";
+import { apiClient } from "@/lib/api/client";
 import { formatBRL, formatNumberBR } from "@/lib/metrikgraf/format";
 import { DEFAULT_CONFIG_FINANCEIRA_COMPLETA } from "@/lib/metrikgraf/orcamentos/defaults";
 import {
@@ -58,30 +60,18 @@ interface ConfigFinanceiraState {
   alerta_vencimento_dias: number;
 }
 
-interface RkwApiResponse {
-  ok: boolean;
-  data?: {
-    centros: RkwCentroRecord[];
-    despesas: RkwDespesaRecord[];
-    maquinas: RkwMaquinaRecord[];
-    versoes: RkwVersaoRecord[];
-    pendenteReprocessamento: boolean;
-    configFinanceira?: ConfigFinanceiraState;
-  };
-  error?: { message?: string };
+interface RkwServerData {
+  centros: RkwCentroRecord[];
+  despesas: RkwDespesaRecord[];
+  maquinas: RkwMaquinaRecord[];
+  versoes: RkwVersaoRecord[];
+  pendenteReprocessamento: boolean;
+  configFinanceira?: ConfigFinanceiraState;
 }
 
-async function fetchRkwSnapshot(): Promise<{
-  ok: boolean;
-  data?: NonNullable<RkwApiResponse["data"]>;
-  errorMessage?: string;
-}> {
-  const res = await fetch("/api/v1/mg/rkw", { cache: "no-store" });
-  const json = (await res.json()) as RkwApiResponse;
-  if (!res.ok || !json.ok || !json.data) {
-    return { ok: false, errorMessage: json.error?.message };
-  }
-  return { ok: true, data: json.data };
+async function fetchRkwSnapshot(): Promise<RkwServerData> {
+  const { data } = await apiClient.get<{ data: RkwServerData }>("/api/v1/mg/rkw");
+  return data;
 }
 
 export function RkwWorkspaceView() {
@@ -119,7 +109,8 @@ export function RkwWorkspaceView() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [formulasOpen, setFormulasOpen] = useState(false);
 
-  const applyServerData = useCallback((data: NonNullable<RkwApiResponse["data"]>) => {
+  const applyServerData = useCallback((data: RkwServerData) => {
+    setLoadError(null);
     setCentros(data.centros);
     setDespesas(data.despesas);
     setMaquinas(data.maquinas);
@@ -138,42 +129,29 @@ export function RkwWorkspaceView() {
     }
   }, []);
 
-  const handleSnapshotResult = useCallback(
-    (result: Awaited<ReturnType<typeof fetchRkwSnapshot>>) => {
-      if (!result.ok || !result.data) {
-        const msg = result.errorMessage ?? t("Erro ao carregar Mapa RKW.");
-        setLoadError(msg);
-        toast.error(msg);
-        return;
-      }
-      applyServerData(result.data);
-    },
-    [applyServerData, t]
-  );
-
   const loadFromServer = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      handleSnapshotResult(await fetchRkwSnapshot());
-    } catch {
-      const msg = t("Falha de comunicação ao consultar Mapa RKW.");
+      applyServerData(await fetchRkwSnapshot());
+    } catch (err) {
+      const msg = extractMgApiError(err, t("Erro ao carregar Mapa RKW."));
       setLoadError(msg);
       toast.error(msg);
     } finally {
       setLoading(false);
     }
-  }, [handleSnapshotResult, t]);
+  }, [applyServerData, t]);
 
   useEffect(() => {
     let active = true;
     fetchRkwSnapshot()
-      .then((result) => {
-        if (active) handleSnapshotResult(result);
+      .then((data) => {
+        if (active) applyServerData(data);
       })
-      .catch(() => {
+      .catch((err) => {
         if (!active) return;
-        const msg = t("Falha de comunicação ao consultar Mapa RKW.");
+        const msg = extractMgApiError(err, t("Falha de comunicação ao consultar Mapa RKW."));
         setLoadError(msg);
         toast.error(msg);
       })
@@ -183,7 +161,7 @@ export function RkwWorkspaceView() {
     return () => {
       active = false;
     };
-  }, [handleSnapshotResult, t]);
+  }, [applyServerData, t]);
 
   const maquinasParaCalculo = useMemo(() => {
     const linked = maquinas.filter((m) => m.rkw_centro_custo_id !== null);
@@ -258,23 +236,16 @@ export function RkwWorkspaceView() {
     setSaving(true);
     try {
       const isNew = centroModal?.isNew ?? false;
-      const res = await fetch("/api/v1/mg/rkw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "save_centro",
-          id: isNew ? undefined : draft.id,
-          payload: parsed.data,
-        }),
+      await apiClient.post<{ data: RkwCentroRecord }>("/api/v1/mg/rkw", {
+        action: "save_centro",
+        id: isNew ? undefined : draft.id,
+        payload: parsed.data,
       });
-      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Erro ao salvar centro de custo."));
-        return;
-      }
       setCentroModal(null);
       toast.success(isNew ? t("Centro de custo criado.") : t("Centro de custo atualizado."));
       await loadFromServer();
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao salvar centro de custo.")));
     } finally {
       setSaving(false);
     }
@@ -283,19 +254,15 @@ export function RkwWorkspaceView() {
   const handleDeleteCentro = async (id: string) => {
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/rkw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete_centro", id }),
+      await apiClient.post<{ data: { id: string; ativo: boolean } }>("/api/v1/mg/rkw", {
+        action: "delete_centro",
+        id,
       });
-      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Erro ao inativar centro de custo."));
-        return;
-      }
       setCentroModal(null);
       toast.success(t("Centro inativado com segurança."));
       await loadFromServer();
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao inativar centro de custo.")));
     } finally {
       setSaving(false);
     }
@@ -311,23 +278,16 @@ export function RkwWorkspaceView() {
     setSaving(true);
     try {
       const isNew = despesaModal?.isNew ?? false;
-      const res = await fetch("/api/v1/mg/rkw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "save_despesa",
-          id: isNew ? undefined : draft.id,
-          payload: parsed.data,
-        }),
+      await apiClient.post<{ data: RkwDespesaRecord }>("/api/v1/mg/rkw", {
+        action: "save_despesa",
+        id: isNew ? undefined : draft.id,
+        payload: parsed.data,
       });
-      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Erro ao salvar despesa mensal."));
-        return;
-      }
       setDespesaModal(null);
       toast.success(isNew ? t("Despesa mensal lançada.") : t("Despesa atualizada."));
       await loadFromServer();
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao salvar despesa mensal.")));
     } finally {
       setSaving(false);
     }
@@ -336,19 +296,15 @@ export function RkwWorkspaceView() {
   const handleDeleteDespesa = async (id: string) => {
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/rkw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete_despesa", id }),
+      await apiClient.post<{ data: { id: string; ativo: boolean } }>("/api/v1/mg/rkw", {
+        action: "delete_despesa",
+        id,
       });
-      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Erro ao inativar despesa."));
-        return;
-      }
       setDespesaModal(null);
       toast.success(t("Despesa inativada."));
       await loadFromServer();
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao inativar despesa.")));
     } finally {
       setSaving(false);
     }
@@ -370,23 +326,16 @@ export function RkwWorkspaceView() {
 
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/rkw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "vincular_maquina",
-          maquinaId: draft.id,
-          payload: parsed.data,
-        }),
+      await apiClient.post<{ data: RkwMaquinaRecord }>("/api/v1/mg/rkw", {
+        action: "vincular_maquina",
+        maquinaId: draft.id,
+        payload: parsed.data,
       });
-      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Erro ao atualizar máquina."));
-        return;
-      }
       setMaquinaModal(null);
       toast.success(t("Vínculo e custo-hora da máquina atualizados."));
       await loadFromServer();
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao atualizar máquina.")));
     } finally {
       setSaving(false);
     }
@@ -395,33 +344,24 @@ export function RkwWorkspaceView() {
   const handleReprocessar = async () => {
     setReprocessing(true);
     try {
-      const res = await fetch("/api/v1/mg/rkw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "reprocessar",
-          payload: {
-            observacao: `Reprocessamento RKW (${centros.filter((c) => c.ativo).length} centros, ${despesas.filter((d) => d.ativo).length} despesas)`,
-          },
-        }),
+      const { data } = await apiClient.post<{
+        data: { versao: RkwVersaoRecord; state?: RkwServerData };
+      }>("/api/v1/mg/rkw", {
+        action: "reprocessar",
+        payload: {
+          observacao: `Reprocessamento RKW (${centros.filter((c) => c.ativo).length} centros, ${despesas.filter((d) => d.ativo).length} despesas)`,
+        },
       });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: { versao: RkwVersaoRecord; state: RkwApiResponse["data"] };
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.ok || !json.data) {
-        toast.error(json.error?.message ?? t("Falha ao reprocessar Mapa RKW."));
-        return;
-      }
-      if (json.data.state) {
-        applyServerData(json.data.state);
+      if (data.state) {
+        applyServerData(data.state);
       } else {
         await loadFromServer();
       }
       toast.success(
-        `${t("Custos RKW reprocessados")} (v${json.data.versao.versao_numero})! ${formatBRL(json.data.versao.custo_hora_medio_parque)}/h.`
+        `${t("Custos RKW reprocessados")} (v${data.versao.versao_numero})! ${formatBRL(data.versao.custo_hora_medio_parque)}/h.`
       );
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Falha ao reprocessar Mapa RKW.")));
     } finally {
       setReprocessing(false);
     }
@@ -430,26 +370,17 @@ export function RkwWorkspaceView() {
   const handleImportarModelo = async () => {
     setImportingModel(true);
     try {
-      const res = await fetch("/api/v1/mg/rkw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "importar_modelo" }),
-      });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: { seeded: boolean; state?: RkwApiResponse["data"] };
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Falha ao importar estrutura modelo RKW."));
-        return;
-      }
+      const { data } = await apiClient.post<{
+        data: { seeded: boolean; state?: RkwServerData };
+      }>("/api/v1/mg/rkw", { action: "importar_modelo" });
       toast.success(t("Estrutura modelo RKW (5 centros + 10 despesas) importada!"));
-      if (json.data?.state) {
-        applyServerData(json.data.state);
+      if (data.state) {
+        applyServerData(data.state);
       } else {
         await loadFromServer();
       }
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Falha ao importar estrutura modelo RKW.")));
     } finally {
       setImportingModel(false);
     }
@@ -458,27 +389,16 @@ export function RkwWorkspaceView() {
   const handleSaveConfigFinanceira = async () => {
     setSavingFin(true);
     try {
-      const res = await fetch("/api/v1/mg/rkw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "save_config_financeira",
-          payload: configFin,
-        }),
+      const { data } = await apiClient.post<{ data: ConfigFinanceiraState }>("/api/v1/mg/rkw", {
+        action: "save_config_financeira",
+        payload: configFin,
       });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: ConfigFinanceiraState;
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Erro ao salvar configuração financeira."));
-        return;
-      }
-      if (json.data) {
-        setConfigFin(json.data);
+      if (data) {
+        setConfigFin(data);
       }
       toast.success(t("Margem, impostos e taxas salvos com sucesso."));
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao salvar configuração financeira.")));
     } finally {
       setSavingFin(false);
     }

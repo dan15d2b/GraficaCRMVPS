@@ -752,7 +752,26 @@ export function FichaMaquina({
                 <FieldShell label={t("Centro de Custo RKW Vinculado")}>
                   <SearchableSelect
                     value={machine.rkw_centro_custo_id ?? ""}
-                    onChange={(val) => onChange({ ...machine, rkw_centro_custo_id: val || null })}
+                    onChange={(val) => {
+                      const nextId = val || null;
+                      if (!nextId) {
+                        onChange({ ...machine, rkw_centro_custo_id: null });
+                        return;
+                      }
+                      const cc = centrosRkw.find((c) => c.id === nextId);
+                      onChange({
+                        ...machine,
+                        rkw_centro_custo_id: nextId,
+                        custo_hora_rkw_manual: null,
+                        ...(cc
+                          ? {
+                              depreciacao_hora: depCalculada,
+                              custo_hora_rkw_efetivo:
+                                Math.round((cc.custo_hora_rkw_calculado + depCalculada) * 100) / 100,
+                            }
+                          : {}),
+                      });
+                    }}
                     allowClear
                     clearLabel={t("Manual / Sem vínculo RKW")}
                     placeholder={t("Selecionar centro de custo...")}

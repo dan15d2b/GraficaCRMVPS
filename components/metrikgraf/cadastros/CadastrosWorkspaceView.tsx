@@ -18,8 +18,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { PillNav } from "@/components/metrikgraf/ui/MotionPrimitives";
+import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
 import { ZeniteImporterPanel } from "@/components/metrikgraf/importador/ZeniteImporterPanel";
 import { useT } from "@/hooks/i18n/useT";
+import { apiClient } from "@/lib/api/client";
 import {
   FINISH_CATEGORY_LABELS,
   getFinishCategoryLabel,
@@ -58,17 +60,13 @@ import {
 
 type WorkspaceTabId = TabId | "importar";
 
-interface CadastrosApiResponse {
-  ok: boolean;
-  data?: {
-    maquinas: MachineRecord[];
-    substratos: SubstrateRecord[];
-    acabamentos: FinishRecord[];
-    formulas: FormulaRecord[];
-    centrosCustoRkw: CentroCustoRkwOption[];
-    presets: PresetCatalogItem[];
-  };
-  error?: { message?: string };
+interface CadastrosApiData {
+  maquinas: MachineRecord[];
+  substratos: SubstrateRecord[];
+  acabamentos: FinishRecord[];
+  formulas: FormulaRecord[];
+  centrosCustoRkw: CentroCustoRkwOption[];
+  presets: PresetCatalogItem[];
 }
 
 function GroupedListTable<T extends { id: string; ativo: boolean }>({
@@ -221,18 +219,12 @@ function GroupedListTable<T extends { id: string; ativo: boolean }>({
   );
 }
 
-async function fetchCadastrosSnapshot(withInactive: boolean): Promise<{
-  ok: boolean;
-  data?: NonNullable<CadastrosApiResponse["data"]>;
-  errorMessage?: string;
-}> {
+async function fetchCadastrosSnapshot(withInactive: boolean): Promise<CadastrosApiData> {
   const qFlag = withInactive ? "?includeInactive=true" : "";
-  const res = await fetch(`/api/v1/mg/cadastros${qFlag}`, { cache: "no-store" });
-  const json = (await res.json()) as CadastrosApiResponse;
-  if (!res.ok || !json.ok || !json.data) {
-    return { ok: false, errorMessage: json.error?.message };
-  }
-  return { ok: true, data: json.data };
+  const { data } = await apiClient.get<{ data: CadastrosApiData }>(
+    `/api/v1/mg/cadastros${qFlag}`,
+  );
+  return data;
 }
 
 function CadastrosWorkspaceInner() {
@@ -275,7 +267,8 @@ function CadastrosWorkspaceInner() {
     FORMULA_DEFAULT_SEED[0]?.id ?? null
   );
 
-  const applyServerSnapshot = useCallback((data: NonNullable<CadastrosApiResponse["data"]>) => {
+  const applyServerSnapshot = useCallback((data: CadastrosApiData) => {
+    setLoadError(null);
     const preData = data.presets ?? [];
     setPresets({
       maquina: preData.filter((p) => p.entidade === "maquina"),
@@ -300,45 +293,32 @@ function CadastrosWorkspaceInner() {
     setSelectedFormulaId((prev) => fList.find((f) => f.id === prev)?.id ?? fList[0]?.id ?? null);
   }, []);
 
-  const handleSnapshotResult = useCallback(
-    (result: Awaited<ReturnType<typeof fetchCadastrosSnapshot>>) => {
-      if (!result.ok || !result.data) {
-        const msg = result.errorMessage ?? t("Erro ao carregar cadastros técnicos.");
-        setLoadError(msg);
-        toast.error(msg);
-        return;
-      }
-      applyServerSnapshot(result.data);
-    },
-    [applyServerSnapshot, t]
-  );
-
   const loadAll = useCallback(
     async (withInactive = showInactive) => {
       setLoading(true);
       setLoadError(null);
       try {
-        handleSnapshotResult(await fetchCadastrosSnapshot(withInactive));
-      } catch {
-        const msg = t("Falha de rede ao consultar cadastros técnicos.");
+        applyServerSnapshot(await fetchCadastrosSnapshot(withInactive));
+      } catch (err) {
+        const msg = extractMgApiError(err, t("Erro ao carregar cadastros técnicos."));
         setLoadError(msg);
         toast.error(msg);
       } finally {
         setLoading(false);
       }
     },
-    [showInactive, handleSnapshotResult, t]
+    [showInactive, applyServerSnapshot, t]
   );
 
   useEffect(() => {
     let active = true;
     fetchCadastrosSnapshot(false)
-      .then((result) => {
-        if (active) handleSnapshotResult(result);
+      .then((data) => {
+        if (active) applyServerSnapshot(data);
       })
-      .catch(() => {
+      .catch((err) => {
         if (!active) return;
-        const msg = t("Falha de rede ao consultar cadastros técnicos.");
+        const msg = extractMgApiError(err, t("Falha de rede ao consultar cadastros técnicos."));
         setLoadError(msg);
         toast.error(msg);
       })
@@ -348,7 +328,7 @@ function CadastrosWorkspaceInner() {
     return () => {
       active = false;
     };
-  }, [handleSnapshotResult, t]);
+  }, [applyServerSnapshot, t]);
 
   const setTab = (tab: WorkspaceTabId) => {
     router.push(`/app/cadastros-tecnicos?tab=${tab}`);
@@ -370,30 +350,18 @@ function CadastrosWorkspaceInner() {
 
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/cadastros", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "save_maquina",
-          id: draftMachine.isNew ? undefined : draftMachine.id,
-          payload: parsed.data,
-        }),
+      const { data: saved } = await apiClient.post<{ data: MachineRecord }>("/api/v1/mg/cadastros", {
+        action: "save_maquina",
+        id: draftMachine.isNew ? undefined : draftMachine.id,
+        payload: parsed.data,
       });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: MachineRecord;
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.ok || !json.data) {
-        toast.error(json.error?.message ?? t("Erro ao salvar máquina."));
-        return;
-      }
-      const saved = json.data;
       setMachines((prev) =>
         draftMachine.isNew ? [saved, ...prev] : prev.map((m) => (m.id === saved.id ? saved : m))
       );
       setDraftMachine(saved);
       toast.success(draftMachine.isNew ? t("Máquina cadastrada.") : t("Alterações salvas."));
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao salvar máquina.")));
     } finally {
       setSaving(false);
     }
@@ -415,18 +383,14 @@ function CadastrosWorkspaceInner() {
     if (!draftMachine || draftMachine.isNew) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/cadastros", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete_maquina", id: draftMachine.id }),
+      await apiClient.post<{ data: { id: string; ativo: boolean } }>("/api/v1/mg/cadastros", {
+        action: "delete_maquina",
+        id: draftMachine.id,
       });
-      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Falha ao inativar máquina."));
-        return;
-      }
       toast.success(t("Máquina inativada com segurança."));
       await loadAll(showInactive);
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Falha ao inativar máquina.")));
     } finally {
       setSaving(false);
     }
@@ -448,30 +412,21 @@ function CadastrosWorkspaceInner() {
 
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/cadastros", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const { data: saved } = await apiClient.post<{ data: SubstrateRecord }>(
+        "/api/v1/mg/cadastros",
+        {
           action: "save_substrato",
           id: draftSubstrate.isNew ? undefined : draftSubstrate.id,
           payload: parsed.data,
-        }),
-      });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: SubstrateRecord;
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.ok || !json.data) {
-        toast.error(json.error?.message ?? t("Erro ao salvar substrato."));
-        return;
-      }
-      const saved = json.data;
+        },
+      );
       setSubstrates((prev) =>
         draftSubstrate.isNew ? [saved, ...prev] : prev.map((s) => (s.id === saved.id ? saved : s))
       );
       setDraftSubstrate(saved);
       toast.success(draftSubstrate.isNew ? t("Substrato cadastrado.") : t("Substrato atualizado."));
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao salvar substrato.")));
     } finally {
       setSaving(false);
     }
@@ -493,18 +448,14 @@ function CadastrosWorkspaceInner() {
     if (!draftSubstrate || draftSubstrate.isNew) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/cadastros", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete_substrato", id: draftSubstrate.id }),
+      await apiClient.post<{ data: { id: string; ativo: boolean } }>("/api/v1/mg/cadastros", {
+        action: "delete_substrato",
+        id: draftSubstrate.id,
       });
-      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Falha ao inativar substrato."));
-        return;
-      }
       toast.success(t("Substrato inativado com segurança."));
       await loadAll(showInactive);
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Falha ao inativar substrato.")));
     } finally {
       setSaving(false);
     }
@@ -526,30 +477,18 @@ function CadastrosWorkspaceInner() {
 
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/cadastros", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "save_acabamento",
-          id: draftFinish.isNew ? undefined : draftFinish.id,
-          payload: parsed.data,
-        }),
+      const { data: saved } = await apiClient.post<{ data: FinishRecord }>("/api/v1/mg/cadastros", {
+        action: "save_acabamento",
+        id: draftFinish.isNew ? undefined : draftFinish.id,
+        payload: parsed.data,
       });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: FinishRecord;
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.ok || !json.data) {
-        toast.error(json.error?.message ?? t("Erro ao salvar acabamento."));
-        return;
-      }
-      const saved = json.data;
       setFinishes((prev) =>
         draftFinish.isNew ? [saved, ...prev] : prev.map((a) => (a.id === saved.id ? saved : a))
       );
       setDraftFinish(saved);
       toast.success(draftFinish.isNew ? t("Acabamento cadastrado.") : t("Acabamento atualizado."));
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao salvar acabamento.")));
     } finally {
       setSaving(false);
     }
@@ -571,18 +510,14 @@ function CadastrosWorkspaceInner() {
     if (!draftFinish || draftFinish.isNew) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/cadastros", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete_acabamento", id: draftFinish.id }),
+      await apiClient.post<{ data: { id: string; ativo: boolean } }>("/api/v1/mg/cadastros", {
+        action: "delete_acabamento",
+        id: draftFinish.id,
       });
-      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Falha ao inativar acabamento."));
-        return;
-      }
       toast.success(t("Acabamento inativado com segurança."));
       await loadAll(showInactive);
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Falha ao inativar acabamento.")));
     } finally {
       setSaving(false);
     }
@@ -618,28 +553,16 @@ function CadastrosWorkspaceInner() {
     const isLocalSeed = !currentFormula.isNew && currentFormula.id.startsWith("local-");
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/cadastros", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "save_formula",
-          id: currentFormula.isNew || isLocalSeed ? undefined : currentFormula.id,
-          payload: parsed.data,
-        }),
+      const { data: saved } = await apiClient.post<{ data: FormulaRecord }>("/api/v1/mg/cadastros", {
+        action: "save_formula",
+        id: currentFormula.isNew || isLocalSeed ? undefined : currentFormula.id,
+        payload: parsed.data,
       });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: FormulaRecord;
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.ok || !json.data) {
-        toast.error(json.error?.message ?? t("Erro ao salvar fórmula."));
-        return;
-      }
-      const saved = json.data;
       setFormulas((prev) => prev.map((f) => (f.id === currentFormula.id ? saved : f)));
       setSelectedFormulaId(saved.id);
       toast.success(`${t("Fórmula salva:")} ${saved.codigo} (v${saved.versao}).`);
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao salvar fórmula.")));
     } finally {
       setSaving(false);
     }
@@ -671,18 +594,14 @@ function CadastrosWorkspaceInner() {
     }
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/mg/cadastros", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete_formula", id: currentFormula.id }),
+      await apiClient.post<{ data: { id: string; ativo: boolean } }>("/api/v1/mg/cadastros", {
+        action: "delete_formula",
+        id: currentFormula.id,
       });
-      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Falha ao inativar fórmula."));
-        return;
-      }
       toast.success(t("Fórmula inativada com segurança."));
       await loadAll(showInactive);
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Falha ao inativar fórmula.")));
     } finally {
       setSaving(false);
     }
@@ -718,22 +637,14 @@ function CadastrosWorkspaceInner() {
   const handleBatchImportToDb = async (entidade: "maquina" | "substrato" | "acabamento") => {
     setImportingBatch(true);
     try {
-      const res = await fetch("/api/v1/mg/cadastros", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "importar_presets", entidade }),
-      });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: { insertedCount: number };
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.ok) {
-        toast.error(json.error?.message ?? t("Erro ao importar presets para o banco."));
-        return;
-      }
-      toast.success(`${json.data?.insertedCount ?? 0} ${t("registros importados do Catálogo Mestre!")}`);
+      const { data } = await apiClient.post<{ data: { insertedCount: number } }>(
+        "/api/v1/mg/cadastros",
+        { action: "importar_presets", entidade },
+      );
+      toast.success(`${data.insertedCount ?? 0} ${t("registros importados do Catálogo Mestre!")}`);
       await loadAll(showInactive);
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao importar presets para o banco.")));
     } finally {
       setImportingBatch(false);
     }

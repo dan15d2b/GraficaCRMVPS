@@ -43,6 +43,38 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_RE.test(value);
 }
 
+/**
+ * Verifies that an optional foreign-key record ID belongs to the caller's organization before
+ * inserting or updating a dependent MetrikGraf row.
+ */
+export async function assertOrgRecordExists(
+  supabase: SupabaseClient,
+  table: string,
+  id: string | null | undefined,
+  organizationId: string,
+  label: string,
+): Promise<void> {
+  if (!id) return;
+  if (!isUuid(id)) {
+    throw new RepoError("validation_failed", `${label} inválido.`, 422);
+  }
+  const { data, error } = await supabase
+    .from(table)
+    .select("id")
+    .eq("id", id)
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+
+  if (error) throwPgError(error, `validar ${label}`);
+  if (!data) {
+    throw new RepoError(
+      "not_found",
+      `${label} não encontrado(a) para esta organização.`,
+      404,
+    );
+  }
+}
+
 function throwPgError(error: { code?: string; message?: string }, context: string): never {
   if (error.code === "23505") {
     throw new RepoError("conflict", "Já existe um registro com este código/identificador.", 409);
@@ -344,6 +376,15 @@ export async function salvarMaquinaOrg(
   organizationId: string,
   d: MachinePayload & { id?: string },
 ): Promise<{ record: MachineRecord; created: boolean }> {
+  const rkwCentroCustoId = d.rkw_centro_custo_id || null;
+  await assertOrgRecordExists(
+    supabase,
+    "mg_rkw_centros_custo",
+    rkwCentroCustoId,
+    organizationId,
+    "Centro de custo RKW",
+  );
+
   const depCalculada =
     d.valor_equipamento > 0
       ? calcularDepreciacaoHora(
@@ -357,7 +398,7 @@ export async function salvarMaquinaOrg(
 
   const payload = {
     preset_origem_codigo: d.preset_origem_codigo ?? null,
-    rkw_centro_custo_id: d.rkw_centro_custo_id ?? null,
+    rkw_centro_custo_id: rkwCentroCustoId,
     nome: d.nome,
     fabricante: d.fabricante,
     modelo: d.modelo,
@@ -514,10 +555,17 @@ export async function salvarAcabamentoOrg(
   organizationId: string,
   d: FinishPayload & { id?: string },
 ): Promise<{ record: FinishRecord; created: boolean }> {
+  const maquinaId = d.maquina_id || null;
+  const formulaId = d.formula_id || null;
+  await Promise.all([
+    assertOrgRecordExists(supabase, "mg_maquinas", maquinaId, organizationId, "Máquina vinculada"),
+    assertOrgRecordExists(supabase, "mg_formulas", formulaId, organizationId, "Fórmula AST"),
+  ]);
+
   const payload = {
     preset_origem_codigo: d.preset_origem_codigo ?? null,
-    maquina_id: d.maquina_id ?? null,
-    formula_id: d.formula_id ?? null,
+    maquina_id: maquinaId,
+    formula_id: formulaId,
     nome: d.nome,
     categoria: d.categoria,
     tipo_aplicacao: d.tipo_aplicacao,

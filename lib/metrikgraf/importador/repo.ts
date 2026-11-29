@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
+import { assertOrgRecordExists, RepoError } from "@/lib/metrikgraf/cadastros/repo";
 import {
   FinishSchema,
   MachineSchema,
@@ -42,6 +42,18 @@ export async function importarLoteZeniteOrg(
     const existingNames = new Set((existing ?? []).map((r) => String(r.nome).toLowerCase()));
     const toInsert = payload.machines.filter((m) => !existingNames.has(m.nome.toLowerCase()));
     if (toInsert.length > 0) {
+      const rkwCentroIds = new Set(
+        toInsert.map((m) => m.rkw_centro_custo_id).filter((id): id is string => Boolean(id)),
+      );
+      for (const ccId of rkwCentroIds) {
+        await assertOrgRecordExists(
+          supabase,
+          "mg_rkw_centros_custo",
+          ccId,
+          organizationId,
+          "Centro de custo RKW",
+        );
+      }
       const { error } = await supabase.from("mg_maquinas").insert(
         toInsert.map((m) => ({
           organization_id: organizationId,
@@ -139,6 +151,18 @@ export async function importarLoteZeniteOrg(
     const existingNames = new Set((existing ?? []).map((r) => String(r.nome).toLowerCase()));
     const toInsert = payload.finishes.filter((f) => !existingNames.has(f.nome.toLowerCase()));
     if (toInsert.length > 0) {
+      const maqIds = new Set(
+        toInsert.map((f) => f.maquina_id).filter((id): id is string => Boolean(id)),
+      );
+      const frmIds = new Set(
+        toInsert.map((f) => f.formula_id).filter((id): id is string => Boolean(id)),
+      );
+      for (const mId of maqIds) {
+        await assertOrgRecordExists(supabase, "mg_maquinas", mId, organizationId, "Máquina vinculada");
+      }
+      for (const fId of frmIds) {
+        await assertOrgRecordExists(supabase, "mg_formulas", fId, organizationId, "Fórmula AST");
+      }
       const { error } = await supabase.from("mg_acabamentos").insert(
         toInsert.map((f) => ({
           organization_id: organizationId,

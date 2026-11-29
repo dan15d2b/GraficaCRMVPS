@@ -8,7 +8,9 @@ import {
   buildLocalSubstratesFromCatalog,
 } from "@/components/metrikgraf/cadastros/types";
 import { NumericInput } from "@/components/metrikgraf/ui/NumericInput";
+import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
 import { useT } from "@/hooks/i18n/useT";
+import { apiClient } from "@/lib/api/client";
 import { formatBRL } from "@/lib/metrikgraf/format";
 import {
   buildSubstratePayloadFromImport,
@@ -183,36 +185,23 @@ export function ZeniteImporterPanel({
 
     setSubmitting(true);
     try {
-      const res = await fetch("/api/v1/mg/cadastros", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "importar_zenite",
-          payload: {
-            machines: selectedMaq.map((m) => m.machinePayload),
-            substrates: batchSubstrates,
-            insumos: batchInsumos,
-            finishes: batchFinishes,
-          },
-        }),
+      const { data: d } = await apiClient.post<{
+        data: { machines: number; substrates: number; insumos: number; finishes: number };
+      }>("/api/v1/mg/cadastros", {
+        action: "importar_zenite",
+        payload: {
+          machines: selectedMaq.map((m) => m.machinePayload),
+          substrates: batchSubstrates,
+          insumos: batchInsumos,
+          finishes: batchFinishes,
+        },
       });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: { machines: number; substrates: number; insumos: number; finishes: number };
-        error?: { message?: string };
-      };
-      if (!res.ok || !json.ok || !json.data) {
-        toast.error(json.error?.message ?? t("Erro ao gravar lote CSV Zênite no servidor."));
-        return;
-      }
-
-      const d = json.data;
       toast.success(
         `${t("Importação concluída:")} ${d.machines} ${t("máquina(s)")}, ${d.substrates} ${t("substrato(s)")}, ${d.insumos} ${t("insumo(s)")} ${t("e")} ${d.finishes} ${t("acabamento(s)")}.`
       );
       onImported?.(d);
-    } catch {
-      toast.error(t("Falha de comunicação ao gravar importação Zênite."));
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao gravar lote CSV Zênite no servidor.")));
     } finally {
       setSubmitting(false);
     }

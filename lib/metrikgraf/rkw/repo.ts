@@ -13,7 +13,7 @@ import {
   type RkwMaquinaRecord,
   type RkwVersaoRecord,
 } from "@/lib/metrikgraf/rkw/defaults";
-import { isUuid, RepoError } from "@/lib/metrikgraf/cadastros/repo";
+import { assertOrgRecordExists, isUuid, RepoError } from "@/lib/metrikgraf/cadastros/repo";
 import type {
   CentroCustoRkwPayload,
   DespesaMensalRkwPayload,
@@ -322,8 +322,17 @@ export async function salvarDespesaRkwOrg(
   organizationId: string,
   d: DespesaMensalRkwPayload & { id?: string },
 ): Promise<{ record: RkwDespesaRecord; created: boolean }> {
+  const centroCustoId = d.centro_custo_id || null;
+  await assertOrgRecordExists(
+    supabase,
+    "mg_rkw_centros_custo",
+    centroCustoId,
+    organizationId,
+    "Centro de custo RKW",
+  );
+
   const payload = {
-    centro_custo_id: d.centro_custo_id ?? null,
+    centro_custo_id: centroCustoId,
     categoria: d.categoria,
     descricao: d.descricao,
     valor_mensal: d.valor_mensal,
@@ -408,6 +417,9 @@ export async function vincularMaquinaRkwOrg(
 
   let baseSetor = 0;
   if (nextCentroId) {
+    if (!isUuid(nextCentroId)) {
+      throw new RepoError("validation_failed", "Centro de custo RKW inválido.", 422);
+    }
     const { data: ccRow, error: ccErr } = await supabase
       .from("mg_rkw_centros_custo")
       .select("custo_hora_rkw_calculado")
@@ -416,7 +428,14 @@ export async function vincularMaquinaRkwOrg(
       .maybeSingle();
 
     if (ccErr) throwRkwPgError(ccErr, "consultar centro RKW da máquina");
-    baseSetor = Number(ccRow?.custo_hora_rkw_calculado ?? 0);
+    if (!ccRow) {
+      throw new RepoError(
+        "not_found",
+        "Centro de custo RKW não encontrado para esta organização.",
+        404,
+      );
+    }
+    baseSetor = Number(ccRow.custo_hora_rkw_calculado ?? 0);
   }
 
   const efetivo =

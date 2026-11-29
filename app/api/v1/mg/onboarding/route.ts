@@ -96,6 +96,22 @@ export async function GET(): Promise<Response> {
           .not("config_tecnica_grafica", "is", null),
       ]);
 
+    const queryErr =
+      intRes.error ??
+      orgRes.error ??
+      maqCount.error ??
+      subCount.error ??
+      acabCount.error ??
+      prodCount.error;
+    if (queryErr) {
+      return fail(
+        "internal_error",
+        `Erro ao consultar onboarding da Gráfica: ${queryErr.message}`,
+        500,
+        { requestId },
+      );
+    }
+
     const integracoes = intRes.data ?? null;
     const orgRow = orgRes.data ?? null;
 
