@@ -217,7 +217,7 @@ function Invoke-DatabaseBootstrap {
         Write-Step "Banco zerado detectado (public.organizations ausente). Habilitando extensoes e aplicando supabase/baseline.sql..."
         $extSql = 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS citext; CREATE EXTENSION IF NOT EXISTS pg_trgm;'
         Invoke-NativeChecked -Label "criar extensoes Postgres" -Command {
-            & docker exec $dbContainer psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c $extSql
+            $extSql | & docker exec -i $dbContainer psql -U postgres -d postgres -v ON_ERROR_STOP=1
         }
 
         $baselinePath = Join-Path $repoRoot "supabase\baseline.sql"
