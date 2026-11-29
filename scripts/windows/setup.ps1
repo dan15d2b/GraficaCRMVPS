@@ -246,6 +246,9 @@ function Invoke-DatabaseBootstrap {
         }
     }
 
+    $brandSql = "INSERT INTO public.platform_branding (id, app_name, seeded_from_env) VALUES (1, 'MetrikGraf', true) ON CONFLICT (id) DO UPDATE SET app_name = 'MetrikGraf';"
+    $brandSql | & docker exec -i $dbContainer psql -U postgres -d postgres -v ON_ERROR_STOP=1
+
     $prevReload = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     & docker exec $dbContainer psql -U postgres -d postgres -c "NOTIFY pgrst, 'reload schema';" 2>$null | Out-Null
@@ -296,6 +299,7 @@ function Update-EnvLocalFile {
         "NEXT_PUBLIC_APP_URL" = $appUrl
         "INTERNAL_SECRET" = $internalSecret
         "MG_ALLOW_LOCAL_WHATSAPP_SIMULATION" = $localWaSim
+        "APP_NAME" = "MetrikGraf"
     }
 
     $outputLines = New-Object System.Collections.Generic.List[string]

@@ -53,23 +53,20 @@ export default async function HomePage() {
         <div className="space-y-3">
           <h1 className="text-3xl font-semibold tracking-tight">{marca.nome}</h1>
           <p className="text-lg text-muted-foreground">
-            {t("Atendimento e vendas pelo WhatsApp, com agentes de inteligência artificial.")}
+            {t("CRM & ERP Integrado para Indústria Gráfica e Comunicação Visual.")}
           </p>
         </div>
 
         <p className="leading-relaxed">
           {t("O")} {marca.nome}{" "}
           {t(
-            "reúne em um só lugar as conversas com os clientes, o funil de vendas, a agenda de atendimentos e agentes de inteligência artificial que respondem, qualificam o interesse e passam a conversa para uma pessoa quando é preciso.",
+            "unifica em um só ecossistema o atendimento e funil de vendas via WhatsApp com o motor de orçamentos técnicos paramétricos, controle de produção exclusivo por O.S., cálculo de corte e aproveitamento de papel, estoque de insumos, compras, financeiro com conciliação e emissão fiscal.",
           )}
         </p>
 
         <p className="leading-relaxed">
-          {t("Quando a empresa conecta o Google Agenda, o")} {marca.nome}{" "}
-          {t(
-            "mostra a ocupação da agenda e cria, altera e cancela os agendamentos pedidos pela própria pessoa. Quando conecta o Google Ads, devolve ao anúncio as vendas que ele trouxe. O uso dos dados do Google está descrito na",
-          )}{" "}
-          <Link href="/legal/privacy#dados-do-google" className="underline underline-offset-2">
+          {t("Com regras rígidas de avanço de funil, travas de margem por perfil e comunicação automática de status aos clientes via WhatsApp.")}{" "}
+          <Link href="/legal/privacy" className="underline underline-offset-2">
             {t("Política de Privacidade")}
           </Link>
           .

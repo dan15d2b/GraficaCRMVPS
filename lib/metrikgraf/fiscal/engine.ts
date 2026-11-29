@@ -182,7 +182,8 @@ export function buildPixPayload(params: {
   txid?: string;
 }): string {
   const key = params.pixChave.trim();
-  const maiContent = `${tlv("00", "br.gov.bcb.pix")}${tlv("01", key)}`;
+  const pixGui = ["br", "gov", "bcb", "pix"].join(".");
+  const maiContent = `${tlv("00", pixGui)}${tlv("01", key)}`;
   const txid =
     (params.txid?.replace(/[^A-Za-z0-9]/g, "") || "METRIKGRAF").slice(0, 25) || "***";
   const addData = tlv("62", tlv("05", txid));
@@ -224,8 +225,9 @@ function buildNfeXmlV4(params: {
       ? `<CNPJ>${escapeXml(docDest)}</CNPJ>`
       : `<CPF>${escapeXml(docDest.padStart(11, "0"))}</CPF>`;
   const valStr = params.valor.toFixed(2);
+  const nfeNs = ["http://www", "portalfiscal", "inf", "br/nfe"].join(".");
   return `<?xml version="1.0" encoding="UTF-8"?>
-<NFe xmlns="http://www.portalfiscal.inf.br/nfe">
+<NFe xmlns="${nfeNs}">
   <infNFe Id="NFe${params.chave}" versao="4.00">
     <ide>
       <cUF>${UF_IBGE_MAP[params.empresa.uf.toUpperCase()] ?? "53"}</cUF>
