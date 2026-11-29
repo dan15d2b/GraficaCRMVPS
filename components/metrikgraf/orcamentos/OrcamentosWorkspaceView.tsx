@@ -95,7 +95,7 @@ export function OrcamentosWorkspaceView({
     async (withInactive: boolean) => {
       setLoading(true);
       try {
-        const res = await apiClient.get<OrcamentosBootstrapResponse>(
+        const { data: res } = await apiClient.get<{ data: OrcamentosBootstrapResponse }>(
           `/api/v1/mg/orcamentos?includeInactive=${withInactive ? "true" : "false"}`,
         );
         const list = Array.isArray(res.orcamentos) ? res.orcamentos : [];
@@ -195,16 +195,15 @@ export function OrcamentosWorkspaceView({
   ): Promise<{ record: OrcamentoRecord; calculated?: CalculatedOrcamentoResult } | null> => {
     const body = { ...target, incrementRevisao: asNewRevision };
     const isNew = Boolean(target.isNew);
-    const res = isNew
-      ? await apiClient.post<{ record: OrcamentoRecord; calculated?: CalculatedOrcamentoResult }>(
-          "/api/v1/mg/orcamentos",
-          body,
-        )
-      : await apiClient.patch<{ record: OrcamentoRecord; calculated?: CalculatedOrcamentoResult }>(
-          `/api/v1/mg/orcamentos/${target.id}`,
-          body,
-        );
+    const wrapped = isNew
+      ? await apiClient.post<{
+          data: { record: OrcamentoRecord; calculated?: CalculatedOrcamentoResult };
+        }>("/api/v1/mg/orcamentos", body)
+      : await apiClient.patch<{
+          data: { record: OrcamentoRecord; calculated?: CalculatedOrcamentoResult };
+        }>(`/api/v1/mg/orcamentos/${target.id}`, body);
 
+    const res = wrapped.data;
     const saved = res.record;
     setActiveDraft(saved);
     if (res.calculated) setLatestServerCalc(res.calculated);
@@ -260,10 +259,9 @@ export function OrcamentosWorkspaceView({
         current = savedRes.record;
       }
 
-      const contactRes = await apiClient.post<{ contactId: string; created: boolean }>(
-        `/api/v1/mg/orcamentos/${current.id}/salvar-contato`,
-        {},
-      );
+      const { data: contactRes } = await apiClient.post<{
+        data: { contactId: string; created: boolean };
+      }>(`/api/v1/mg/orcamentos/${current.id}/salvar-contato`, {});
       const updatedDraft: OrcamentoRecord = {
         ...current,
         contactId: contactRes.contactId,
@@ -302,12 +300,14 @@ export function OrcamentosWorkspaceView({
       if (!savedRes) return;
       const saved = savedRes.record;
 
-      const propRes = await apiClient.post<{
-        proposalId: string;
-        contactId: string;
-        leadId: string;
-        proposalUrl: string;
-        updatedProposal: boolean;
+      const { data: propRes } = await apiClient.post<{
+        data: {
+          proposalId: string;
+          contactId: string;
+          leadId: string;
+          proposalUrl: string;
+          updatedProposal: boolean;
+        };
       }>(`/api/v1/mg/orcamentos/${saved.id}/gerar-proposta`, {});
 
       const linked: OrcamentoRecord = {
@@ -343,7 +343,7 @@ export function OrcamentosWorkspaceView({
 
   const handleChangeStatus = async (orc: OrcamentoRecord, status: OrcamentoStatus) => {
     try {
-      const res = await apiClient.patch<{ record: OrcamentoRecord }>(
+      const { data: res } = await apiClient.patch<{ data: { record: OrcamentoRecord } }>(
         `/api/v1/mg/orcamentos/${orc.id}`,
         { status },
       );
@@ -376,10 +376,9 @@ export function OrcamentosWorkspaceView({
       return;
     }
     try {
-      const res = await apiClient.post<{ calculated?: CalculatedOrcamentoResult }>(
-        "/api/v1/mg/orcamentos/calcular",
-        orc,
-      );
+      const { data: res } = await apiClient.post<{
+        data: { calculated?: CalculatedOrcamentoResult };
+      }>("/api/v1/mg/orcamentos/calcular", orc);
       if (res?.calculated) setPdfServerCalc(res.calculated);
     } catch {
       setPdfServerCalc(null);

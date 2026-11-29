@@ -64,6 +64,7 @@ export function EdicaoDoProduto({
   const [salvando, setSalvando] = React.useState(false);
   const [cadastros, setCadastros] = React.useState<CadastrosTecnicosLite | null>(null);
   const [carregandoCadastros, setCarregandoCadastros] = React.useState(false);
+  const [erroCadastros, setErroCadastros] = React.useState(false);
 
   const somenteLeitura = sincronizadoDeOrigem(produto.origem);
   const desabilitado = somenteLeitura || salvando;
@@ -72,15 +73,18 @@ export function EdicaoDoProduto({
     setAba("tecnica");
     if (cadastros !== null || carregandoCadastros) return;
     setCarregandoCadastros(true);
+    setErroCadastros(false);
     try {
-      const res = await apiClient.get<CadastrosTecnicosLite>("/api/v1/mg/cadastros");
+      const res = await apiClient.get<{ data: CadastrosTecnicosLite }>("/api/v1/mg/cadastros");
+      const data = res?.data;
       setCadastros({
-        maquinas: Array.isArray(res?.maquinas) ? res.maquinas : [],
-        substratos: Array.isArray(res?.substratos) ? res.substratos : [],
-        acabamentos: Array.isArray(res?.acabamentos) ? res.acabamentos : [],
+        maquinas: Array.isArray(data?.maquinas) ? data.maquinas : [],
+        substratos: Array.isArray(data?.substratos) ? data.substratos : [],
+        acabamentos: Array.isArray(data?.acabamentos) ? data.acabamentos : [],
       });
-    } catch {
-      setCadastros({ maquinas: [], substratos: [], acabamentos: [] });
+    } catch (e) {
+      setErroCadastros(true);
+      showApiError(e);
     } finally {
       setCarregandoCadastros(false);
     }
@@ -275,6 +279,24 @@ export function EdicaoDoProduto({
           <p className="text-xs text-muted-foreground">
             {t("Parâmetros técnicos padrão usados automaticamente ao incluir este produto em Orçamentos Técnicos.")}
           </p>
+
+          {erroCadastros && !carregandoCadastros ? (
+            <div
+              className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              data-testid="erro-cadastros-tecnicos"
+            >
+              <span>{t("Erro ao carregar cadastros técnicos.")}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void abrirAbaTecnica()}
+                data-testid="retentar-cadastros-tecnicos"
+              >
+                {t("Atualizar")}
+              </Button>
+            </div>
+          ) : null}
 
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="text-sm">

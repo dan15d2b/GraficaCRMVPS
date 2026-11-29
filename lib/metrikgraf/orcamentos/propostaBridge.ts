@@ -3,6 +3,7 @@ import { emitLeadActivity } from "@/lib/leads/activity-emitter";
 import { resolveOwnerPatch } from "@/lib/leads/owner-patch";
 import { resolverPadroesDaProposta } from "@/lib/propostas/padroes-da-organizacao";
 import { somarDiasNoFuso } from "@/lib/propostas/data-no-fuso";
+import { calcularTotal } from "@/lib/propostas/total";
 import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
 import { fusoUtilizavel } from "@/lib/tempo/fusos";
 import { ensureContactFromSnapshot } from "@/lib/metrikgraf/orcamentos/repo";
@@ -249,40 +250,132 @@ export async function gerarOuAtualizarPropostaDoOrcamento(
     if (!existingLead.contact_id) {
       leadPatch.contact_id = contactId;
     }
-    await supabase
+    const { error: leadUpdErr } = await supabase
       .from("crm_leads")
       .update(leadPatch)
       .eq("organization_id", organizationId)
       .eq("id", leadId);
+
+    if (leadUpdErr) {
+      throw new RepoError(
+        "internal_error",
+        `Falha ao atualizar negócio vinculado à proposta: ${leadUpdErr.message}`,
+        500,
+      );
+    }
   }
 
   // Monta os itens para crm_proposal_items (sem custos RKW ou % margem).
   // product_id permanece null para preservar o preço calculado pelo motor técnico MetrikGraf.
-  const proposalItems =
-    rawItems.length > 0
-      ? rawItems.map((it, idx) => {
-          const qty = Math.max(0.001, Number(it.quantidade ?? 1));
-          const valItemReais = Math.max(0, Number(it.valor_total ?? (idx === 0 ? valorTotalOrc : 0)));
-          const precoUnitCents = Math.max(0, Math.round((valItemReais * 100) / qty));
-          return {
-            product_id: null as string | null,
-            descricao: formatItemTechnicalSummary(it),
-            quantidade: qty,
-            preco_unitario_cents: precoUnitCents,
-            desconto_cents: 0,
-            position: idx + 1,
-          };
-        })
-      : [
-          {
-            product_id: null as string | null,
-            descricao: codigoExibicao ? `Orçamento Técnico ${codigoExibicao}` : "Orçamento Técnico",
-            quantidade: 1,
-            preco_unitario_cents: totalCents,
-            desconto_cents: 0,
-            position: 1,
-          },
-        ];
+  // Se itemTotalCents não for divisível exatamente por qty, emite quantidade: 1 com valor total
+  // e quantidade prefixada na descrição para que calcularTotal(itens) bata 100% com total_cents.
+  const formatQtyPrefix = (qty: number, unidade: string) => {
+    const qtyFmt = Number.isInteger(qty)
+      ? qty.toLocaleString("pt-BR")
+      : qty.toLocaleString("pt-BR", { maximumFractionDigits: 3 });
+    return `${qtyFmt} ${unidade.toLowerCase()}`;
+  };
+
+  const buildProposalItems = () => {
+    if (rawItems.length === 0) {
+      return [
+        {
+          product_id: null as string | null,
+          descricao: codigoExibicao ? `Orçamento Técnico ${codigoExibicao}` : "Orçamento Técnico",
+          quantidade: 1,
+          preco_unitario_cents: totalCents,
+          desconto_cents: 0,
+          position: 1,
+          _origQty: 1,
+          _origUnidade: "un",
+          _baseDesc: codigoExibicao ? `Orçamento Técnico ${codigoExibicao}` : "Orçamento Técnico",
+          _prefixed: false,
+        },
+      ];
+    }
+
+    const mapped = rawItems.map((it, idx) => {
+      const qty = Math.max(0.001, Number(it.quantidade ?? 1));
+      const unidade = String(it.unidade_comercial ?? it.unidadeComercial ?? "un").trim() || "un";
+      const valItemReais = Math.max(0, Number(it.valor_total ?? (idx === 0 ? valorTotalOrc : 0)));
+      const itemTotalCents = Math.max(0, Math.round(valItemReais * 100));
+      const baseDesc = formatItemTechnicalSummary(it);
+      const divisible = Number.isInteger(qty) && qty > 0 && itemTotalCents % qty === 0;
+
+      if (divisible) {
+        return {
+          product_id: null as string | null,
+          descricao: baseDesc,
+          quantidade: qty,
+          preco_unitario_cents: itemTotalCents / qty,
+          desconto_cents: 0,
+          position: idx + 1,
+          _origQty: qty,
+          _origUnidade: unidade,
+          _baseDesc: baseDesc,
+          _prefixed: false,
+        };
+      }
+
+      return {
+        product_id: null as string | null,
+        descricao: `${formatQtyPrefix(qty, unidade)} — ${baseDesc}`,
+        quantidade: 1,
+        preco_unitario_cents: itemTotalCents,
+        desconto_cents: 0,
+        position: idx + 1,
+        _origQty: qty,
+        _origUnidade: unidade,
+        _baseDesc: baseDesc,
+        _prefixed: true,
+      };
+    });
+
+    const diffCents = totalCents - calcularTotal(mapped);
+    if (diffCents !== 0 && mapped.length > 0) {
+      const targetIdx = (() => {
+        for (let i = mapped.length - 1; i >= 0; i--) {
+          const itemSum = Math.round(mapped[i]!.quantidade * mapped[i]!.preco_unitario_cents);
+          if (itemSum + diffCents >= 0) return i;
+        }
+        return 0;
+      })();
+      const target = mapped[targetIdx]!;
+      const targetCurrentCents = Math.round(target.quantidade * target.preco_unitario_cents);
+      const adjustedCents = Math.max(0, targetCurrentCents + diffCents);
+      const divisibleAfter =
+        Number.isInteger(target._origQty) &&
+        target._origQty > 0 &&
+        adjustedCents % target._origQty === 0;
+
+      if (divisibleAfter) {
+        mapped[targetIdx] = {
+          ...target,
+          descricao: target._baseDesc,
+          quantidade: target._origQty,
+          preco_unitario_cents: adjustedCents / target._origQty,
+          _prefixed: false,
+        };
+      } else {
+        mapped[targetIdx] = {
+          ...target,
+          descricao:
+            target._origQty !== 1
+              ? `${formatQtyPrefix(target._origQty, target._origUnidade)} — ${target._baseDesc}`
+              : target._baseDesc,
+          quantidade: 1,
+          preco_unitario_cents: adjustedCents,
+          _prefixed: target._origQty !== 1,
+        };
+      }
+    }
+
+    return mapped;
+  };
+
+  const proposalItems = buildProposalItems().map(
+    ({ _origQty: _q, _origUnidade: _u, _baseDesc: _b, _prefixed: _p, ...item }) => item,
+  );
 
   const prazoDiasUteis = Math.max(
     1,
@@ -369,11 +462,19 @@ export async function gerarOuAtualizarPropostaDoOrcamento(
       throw new RepoError("internal_error", `Falha ao atualizar rascunho de proposta: ${updErr.message}`, 500);
     }
 
-    await supabase
+    const { error: delItemsErr } = await supabase
       .from("crm_proposal_items")
       .delete()
       .eq("organization_id", organizationId)
       .eq("proposal_id", draftProposal.id);
+
+    if (delItemsErr) {
+      throw new RepoError(
+        "internal_error",
+        `Falha ao limpar itens anteriores da proposta: ${delItemsErr.message}`,
+        500,
+      );
+    }
 
     proposalId = draftProposal.id;
     updatedProposal = true;
@@ -433,7 +534,7 @@ export async function gerarOuAtualizarPropostaDoOrcamento(
     }
   }
 
-  await supabase
+  const { error: linkOrcErr } = await supabase
     .from("mg_orcamentos")
     .update({
       contact_id: contactId,
@@ -449,6 +550,14 @@ export async function gerarOuAtualizarPropostaDoOrcamento(
     })
     .eq("organization_id", organizationId)
     .eq("id", orcamentoId);
+
+  if (linkOrcErr) {
+    throw new RepoError(
+      "internal_error",
+      `Falha ao vincular proposta ao orçamento: ${linkOrcErr.message}`,
+      500,
+    );
+  }
 
   if (createdLead) {
     void emitLeadActivity(supabase, {

@@ -299,3 +299,73 @@ describe("GET /api/v1/products — página além da última", () => {
     expect(corpo.meta).toMatchObject({ total: 529, pagina: 99, has_more: false });
   });
 });
+
+describe("GET /api/v1/products — Regra 4a em config_tecnica_grafica", () => {
+  const produtoComConfigTecnica = {
+    id: "p-tech-1",
+    codigo: "FOLD-A4",
+    nome: "Folder A4",
+    preco_cents: 29900,
+    config_tecnica_grafica: {
+      largura_padrao_cm: 21,
+      altura_padrao_cm: 29.7,
+      sangria_padrao_mm: 3,
+      margem_padrao_pct: 42,
+      impostos_padrao_pct: 14.7,
+      substrato_padrao_codigo: "SUB-1",
+    },
+  };
+
+  it.each(["agent", "viewer"] as const)(
+    "omite margem_padrao_pct e impostos_padrao_pct para %s preservando geometria",
+    async (role) => {
+      vi.mocked(requireRole).mockResolvedValue({
+        ok: true,
+        user: { id: USER_ID, is_platform_admin: false, support: null },
+        org: { orgId: ORG_ID, role },
+      } as never);
+      vi.mocked(createClient).mockResolvedValue(
+        supabaseDeLeitura([produtoComConfigTecnica], 1) as never,
+      );
+      const { GET } = await import("./route");
+
+      const res = await GET(listar(""));
+      expect(res.status).toBe(200);
+      const corpo = (await res.json()) as {
+        data: Array<{ config_tecnica_grafica?: Record<string, unknown> }>;
+      };
+      const cfg = corpo.data[0]?.config_tecnica_grafica;
+      expect(cfg).toMatchObject({
+        largura_padrao_cm: 21,
+        altura_padrao_cm: 29.7,
+        sangria_padrao_mm: 3,
+        substrato_padrao_codigo: "SUB-1",
+      });
+      expect(cfg).not.toHaveProperty("margem_padrao_pct");
+      expect(cfg).not.toHaveProperty("impostos_padrao_pct");
+    },
+  );
+
+  it("preserva margem_padrao_pct e impostos_padrao_pct para manager", async () => {
+    vi.mocked(requireRole).mockResolvedValue({
+      ok: true,
+      user: { id: USER_ID, is_platform_admin: false, support: null },
+      org: { orgId: ORG_ID, role: "manager" },
+    } as never);
+    vi.mocked(createClient).mockResolvedValue(
+      supabaseDeLeitura([produtoComConfigTecnica], 1) as never,
+    );
+    const { GET } = await import("./route");
+
+    const res = await GET(listar(""));
+    expect(res.status).toBe(200);
+    const corpo = (await res.json()) as {
+      data: Array<{ config_tecnica_grafica?: Record<string, unknown> }>;
+    };
+    expect(corpo.data[0]?.config_tecnica_grafica).toMatchObject({
+      largura_padrao_cm: 21,
+      margem_padrao_pct: 42,
+      impostos_padrao_pct: 14.7,
+    });
+  });
+});

@@ -71,7 +71,7 @@ export function MultiQtdModal({
       if (cancelled) return;
       setLoadingServer(true);
       return apiClient
-        .post<{ simulacaoMultiQtd?: MultiQtdRow[] }>("/api/v1/mg/orcamentos/calcular", {
+        .post<{ data: { simulacaoMultiQtd?: MultiQtdRow[] } }>("/api/v1/mg/orcamentos/calcular", {
           ...orcamento,
           simularMultiQtd: true,
           multiQtdItemIndex: itemIndex,
@@ -79,7 +79,8 @@ export function MultiQtdModal({
         })
         .then((res) => {
           if (!cancelled) {
-            setServerRows(Array.isArray(res?.simulacaoMultiQtd) ? res.simulacaoMultiQtd : []);
+            const list = res?.data?.simulacaoMultiQtd;
+            setServerRows(Array.isArray(list) ? list : []);
           }
         })
         .catch((err) => {

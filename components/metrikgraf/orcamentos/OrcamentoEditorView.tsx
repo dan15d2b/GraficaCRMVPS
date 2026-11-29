@@ -321,11 +321,15 @@ export function OrcamentoEditorView({
     const timer = setTimeout(() => {
       setCalculatingServer(true);
       apiClient
-        .post<{ calculated?: CalculatedOrcamentoResult }>("/api/v1/mg/orcamentos/calcular", draft)
+        .post<{ data: { calculated?: CalculatedOrcamentoResult } }>(
+          "/api/v1/mg/orcamentos/calcular",
+          draft,
+        )
         .then((res) => {
-          if (!cancelled && res?.calculated) {
-            setServerCalc(res.calculated);
-            onCalculatedChangeRef.current?.(res.calculated);
+          const calcRes = res?.data?.calculated;
+          if (!cancelled && calcRes) {
+            setServerCalc(calcRes);
+            onCalculatedChangeRef.current?.(calcRes);
           }
         })
         .catch(() => {
@@ -350,9 +354,12 @@ export function OrcamentoEditorView({
     const timer = setTimeout(() => {
       setSearchingCrm(true);
       apiClient
-        .get<CrmContactSearchRow[]>(`/api/v1/contacts?search=${encodeURIComponent(q)}&limit=8`)
-        .then((rows) => {
+        .get<{ data: CrmContactSearchRow[] }>(
+          `/api/v1/contacts?search=${encodeURIComponent(q)}&limit=8`,
+        )
+        .then((res) => {
           if (!cancelled) {
+            const rows = res?.data;
             setCrmResults(Array.isArray(rows) ? rows : []);
           }
         })

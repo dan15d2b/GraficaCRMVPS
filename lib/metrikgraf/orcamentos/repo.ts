@@ -1,8 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { encontrarContatoPorTelefone } from "@/lib/channels/contato-por-telefone";
 import { normalizePhoneBR } from "@/lib/channels/phone-variants";
-import { encontrarContatoPorEmail } from "@/lib/contacts/conflito-unico";
-import { camposCpfParaGravar } from "@/lib/contacts/cpf";
+import { encontrarContatoPorCpfHash, encontrarContatoPorEmail } from "@/lib/contacts/conflito-unico";
+import { camposCpfParaGravar, hashCpf } from "@/lib/contacts/cpf";
 import {
   assertOrgRecordExists,
   isUuid,
@@ -470,6 +470,15 @@ export async function ensureContactFromSnapshot(
   }
 
   const digitsDoc = onlyDigits(docFormatted);
+  const cpfHash = digitsDoc.length === 11 ? hashCpf(digitsDoc) : null;
+  if (cpfHash) {
+    const foundByCpf = await encontrarContatoPorCpfHash(supabase, organizationId, cpfHash);
+    if (foundByCpf) {
+      await syncOrcamentoContactLink(supabase, organizationId, String(orcRow.id), foundByCpf.id, orcRow);
+      return { contactId: foundByCpf.id, created: false };
+    }
+  }
+
   const cpfFields =
     digitsDoc.length === 11 ? await camposCpfParaGravar(supabase, digitsDoc) : {};
 
@@ -508,6 +517,18 @@ export async function ensureContactFromSnapshot(
           return { contactId: retryEmail.id, created: false };
         }
       }
+      if (cpfHash) {
+        const retryCpf = await encontrarContatoPorCpfHash(supabase, organizationId, cpfHash);
+        if (retryCpf) {
+          await syncOrcamentoContactLink(supabase, organizationId, String(orcRow.id), retryCpf.id, orcRow);
+          return { contactId: retryCpf.id, created: false };
+        }
+      }
+      throw new RepoError(
+        "conflict",
+        "Já existe um contato cadastrado com este telefone, e-mail ou CPF.",
+        409,
+      );
     }
     throwOrcPgError(insErr, "salvar contato a partir do orçamento");
   }
@@ -526,7 +547,7 @@ async function syncOrcamentoContactLink(
 ) {
   const cliSnap = parseJsonObj(orcRow.cliente_snapshot_json);
   const payloadJson = parseJsonObj(orcRow.payload_json);
-  await supabase
+  const { error } = await supabase
     .from("mg_orcamentos")
     .update({
       contact_id: contactId,
@@ -547,6 +568,8 @@ async function syncOrcamentoContactLink(
     })
     .eq("organization_id", organizationId)
     .eq("id", orcamentoId);
+
+  if (error) throwOrcPgError(error, "vincular contato ao orçamento");
 }
 
 export async function salvarSnapshotComoContato(
@@ -846,7 +869,30 @@ export async function hydrateHiddenPricingForRestrictedRole(
   prevRow: Record<string, unknown> | null;
 }> {
   let prevRow: Record<string, unknown> | null = null;
-  let next: OrcamentoPayload = payload;
+  // Papel restrito (`!podeVerCustos`) nunca pode injetar overrides financeiros,
+  // custos RKW, margem % ou total manual pela API; descartamos tudo antes de hidratar do banco.
+  let next: OrcamentoPayload = {
+    ...payload,
+    margemOverridePct: null,
+    impostosOverridePct: null,
+    totalManualOverride: null,
+    overridesDetectados: [],
+    itens: payload.itens.map((it) => ({
+      ...it,
+      margemTipoPct: null,
+      impostosTipoPct: null,
+      planos: it.planos.map((pl) => ({
+        ...pl,
+        custoHoraRkwOverride: null,
+        horasMaquinaOverride: null,
+        custoUnitarioSubstratoOverride: null,
+      })),
+      acabamentos: it.acabamentos.map((ac) => ({
+        ...ac,
+        custoManualOverride: null,
+      })),
+    })),
+  };
 
   if (existingQuoteId && isUuid(existingQuoteId)) {
     const { data: prevData, error: prevErr } = await supabase
