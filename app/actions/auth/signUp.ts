@@ -290,12 +290,12 @@ export async function signUp(
     // convidado — a assinatura é a prova. Sem convite, `convite` é `null` e a
     // resposta segue sendo `signup_failed`, indistinguível como antes.
     const jaExiste = /already\s*registered|already\s*exists/i.test(error.message);
-    if (jaExiste && convite !== null) {
+    if (jaExiste) {
       await audit({
         action: "auth.signup_failed",
         metadata: {
           email_hash: hashEmail(parsed.data.email),
-          reason: "conta_ja_existe_com_convite",
+          reason: convite !== null ? "conta_ja_existe_com_convite" : "conta_ja_existe",
         },
         requestId,
         ip,
