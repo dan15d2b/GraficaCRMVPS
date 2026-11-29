@@ -23,6 +23,10 @@ import { traduzir } from "@/lib/i18n/dicionario";
 import { sePropostasDesligadas } from "@/lib/propostas/porta";
 import { resolverAvisoDeRevisaoSeProntaOuEncerrada } from "@/lib/propostas/aviso-de-revisao";
 import {
+  podeVerCustosMargem,
+  resolvePapelVisibilidade,
+} from "@/lib/metrikgraf/orcamentos/visibilidade";
+import {
   propostaVinculadaAMetrikGraf,
   sincronizarOrcamentoAposEnvioProposta,
 } from "@/lib/metrikgraf/integracao/propostaHooks";
@@ -53,23 +57,25 @@ export async function POST(_req: NextRequest, ctx: Ctx): Promise<Response> {
   const { id } = await ctx.params;
   const admin = createAdminClient();
 
-  let authz = await requireRole("manager", { requestId, resource: "crm_proposals" });
-  if (!authz.ok) {
-    const deniedBody = (await authz.response.clone().json().catch(() => null)) as
-      | { error?: { code?: string } }
-      | null;
-    if (authz.response.status === 403 && deniedBody?.error?.code === "forbidden_role") {
-      const agentAuthz = await requireRole("agent", { requestId, resource: "crm_proposals" });
-      if (!agentAuthz.ok) return agentAuthz.response;
-      const ehPropostaGrafica = await propostaVinculadaAMetrikGraf(
-        admin,
-        agentAuthz.org.orgId,
-        id,
-      );
-      if (!ehPropostaGrafica) return authz.response;
-      authz = agentAuthz;
-    } else {
-      return authz.response;
+  const agentAuthz = await requireRole("agent", { requestId, resource: "crm_proposals" });
+  if (!agentAuthz.ok) return agentAuthz.response;
+
+  let authz = agentAuthz;
+  const papelVisibilidade = resolvePapelVisibilidade({
+    role: agentAuthz.org.role,
+    isPlatformAdmin: agentAuthz.user.is_platform_admin,
+    support: agentAuthz.user.support,
+  });
+  if (!podeVerCustosMargem(papelVisibilidade)) {
+    const ehPropostaGrafica = await propostaVinculadaAMetrikGraf(
+      admin,
+      agentAuthz.org.orgId,
+      id,
+    );
+    if (!ehPropostaGrafica) {
+      const mgrAuthz = await requireRole("manager", { requestId, resource: "crm_proposals" });
+      if (!mgrAuthz.ok) return mgrAuthz.response;
+      authz = mgrAuthz;
     }
   }
   const desligada = await sePropostasDesligadas(authz.org.orgId, requestId);

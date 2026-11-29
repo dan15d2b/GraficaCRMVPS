@@ -601,7 +601,8 @@ export async function createLeadHandler(
   // Validate stage belongs to pipeline within active org.
   const { data: stage, error: stageErr } = await supabase
     .from("crm_stages")
-    .select("id, pipeline_id, organization_id")
+    .select("id, pipeline_id, organization_id, name, slug, is_won, is_lost")
+    .eq("organization_id", ctx.organization_id)
     .eq("id", input.stage_id)
     .maybeSingle();
 
@@ -624,6 +625,22 @@ export async function createLeadHandler(
       undefined,
       ctx.requestId,
       traduzir("Stage não pertence ao pipeline informado.", ctx.idioma ?? "pt-BR"),
+    );
+  }
+
+  const travaCriacao = await validarTravaEtapaGrafica(
+    supabase,
+    ctx.organization_id,
+    null,
+    stage as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
+  );
+  if (!travaCriacao.ok) {
+    throw new ApiError(
+      422,
+      travaCriacao.code,
+      undefined,
+      ctx.requestId,
+      traduzir(travaCriacao.message, ctx.idioma ?? "pt-BR"),
     );
   }
 
@@ -1107,28 +1124,43 @@ export async function updateLeadHandler(
   // Sem `stage_id` no UpdateLeadInput oficial (vai por /move), mas guardamos contra
   // chamadas internas que enviem `stage_id` em PATCH.
   const maybeStageId = (input as UpdateLeadInput & { stage_id?: unknown }).stage_id;
+  let targetStageIsLost = false;
   if (typeof maybeStageId === "string" && maybeStageId && maybeStageId !== existing.stage_id) {
-    const { data: targetStage } = await supabase
+    const { data: targetStage, error: targetStageErr } = await supabase
       .from("crm_stages")
-      .select("id, name, slug, is_won, is_lost")
+      .select("id, organization_id, name, slug, is_won, is_lost")
+      .eq("organization_id", ctx.organization_id)
       .eq("id", maybeStageId)
       .maybeSingle();
-    if (targetStage) {
-      const trava = await validarTravaEtapaGrafica(
-        supabase,
-        ctx.organization_id,
-        leadId,
-        targetStage as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
+
+    if (targetStageErr) {
+      throw new ApiError(500, "internal_error", undefined, ctx.requestId, targetStageErr.message);
+    }
+    if (!targetStage) {
+      throw new ApiError(
+        404,
+        "not_found",
+        undefined,
+        ctx.requestId,
+        traduzir("Stage não encontrado.", ctx.idioma ?? "pt-BR"),
       );
-      if (!trava.ok) {
-        throw new ApiError(
-          422,
-          trava.code,
-          undefined,
-          ctx.requestId,
-          traduzir(trava.message, ctx.idioma ?? "pt-BR"),
-        );
-      }
+    }
+
+    targetStageIsLost = Boolean((targetStage as { is_lost?: boolean }).is_lost);
+    const trava = await validarTravaEtapaGrafica(
+      supabase,
+      ctx.organization_id,
+      leadId,
+      targetStage as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
+    );
+    if (!trava.ok) {
+      throw new ApiError(
+        422,
+        trava.code,
+        undefined,
+        ctx.requestId,
+        traduzir(trava.message, ctx.idioma ?? "pt-BR"),
+      );
     }
   }
 
@@ -1160,7 +1192,7 @@ export async function updateLeadHandler(
   }
 
   if (
-    (updated as { status?: string }).status === "lost" &&
+    ((updated as { status?: string }).status === "lost" || targetStageIsLost) &&
     (existing as { status?: string }).status !== "lost"
   ) {
     try {
@@ -1655,7 +1687,13 @@ export async function moveLeadHandler(
         // aqui. Ler a releitura do fim seria amarrar este evento à ordem dela.
         status: (updated as { status: string }).status,
       },
-      p_metadata: { request_id: ctx.requestId, ...a.metadataActor },
+      p_metadata: {
+        request_id: ctx.requestId,
+        ...a.metadataActor,
+        ...(input.origem_sincronizacao
+          ? { origem_sincronizacao: input.origem_sincronizacao }
+          : {}),
+      },
       p_organization_id: lead.organization_id,
     })
     .then(({ error }) => {
@@ -1810,6 +1848,9 @@ export async function moveLeadHandler(
       to_stage_id: input.to_stage_id,
       position_in_stage: position,
       ...(input.reason ? { reason: input.reason } : {}),
+      ...(input.origem_sincronizacao
+        ? { origem_sincronizacao: input.origem_sincronizacao }
+        : {}),
     },
   });
 

@@ -12,7 +12,10 @@ import { logger } from "@/lib/logger";
 import { createClient } from "@/lib/supabase/server";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { sePropostasDesligadas } from "@/lib/propostas/porta";
-import { tratarDecisaoPropostaGrafica } from "@/lib/metrikgraf/integracao/propostaHooks";
+import {
+  OsCreationSyncError,
+  tratarDecisaoPropostaGrafica,
+} from "@/lib/metrikgraf/integracao/propostaHooks";
 
 export const dynamic = "force-dynamic";
 const bodySchema = z.object({
@@ -53,6 +56,54 @@ export async function POST(req: NextRequest, ctx: Ctx): Promise<Response> {
   if (error) return fail("internal_error", t("Falha ao registrar a decisão."), 500, { requestId });
   if (!proposta) {
     return fail("proposal_context_stale", t("Só é possível decidir sobre uma proposta enviada."), 409, { requestId });
+  }
+
+  // Sincronização MetrikGraf antes de registrar atividade/cancelar retorno quando há orçamento vinculado:
+  // se a criação da O.S. falhar antes da O.S. existir, reverte crm_proposals para 'enviada' e devolve 500
+  // para evitar proposta travada em 409 sem O.S. gerada.
+  let osInfo: { osId: string; numeroOs: string } | null = null;
+  try {
+    const resGrafica = await tratarDecisaoPropostaGrafica(supabase, {
+      organizationId: authz.org.orgId,
+      userId: authz.user.id,
+      proposalId: id,
+      decisao: parsed.data.decisao,
+      requestId,
+      idioma: authz.user.idioma,
+    });
+    osInfo = resGrafica.osInfo;
+  } catch (erro) {
+    if (erro instanceof OsCreationSyncError) {
+      const { error: rollbackErr } = await supabase
+        .from("crm_proposals")
+        .update({
+          status: "enviada",
+          decided_at: null,
+          decided_by_user_id: null,
+          decision_reason: null,
+        })
+        .eq("organization_id", authz.org.orgId)
+        .eq("id", id);
+      logger.error("proposal.decide: falha ao sincronizar orçamento/O.S. — decisão revertida", {
+        propostaId: id,
+        organizationId: authz.org.orgId,
+        decisao: parsed.data.decisao,
+        erro: erro.message,
+        rollbackErro: rollbackErr?.message ?? null,
+      });
+      return fail(
+        "os_creation_failed",
+        t("Falha ao gerar Ordem de Serviço para o orçamento vinculado. Tente novamente."),
+        500,
+        { requestId },
+      );
+    }
+    logger.warn("proposal.decide: sincronização MetrikGraf falhou sem bloquear a decisão", {
+      propostaId: id,
+      organizationId: authz.org.orgId,
+      decisao: parsed.data.decisao,
+      erro: erro instanceof Error ? erro.message : String(erro),
+    });
   }
 
   // value_cents do lead NÃO muda aqui (spec §16.2 — negócio perdido guarda
@@ -97,26 +148,6 @@ export async function POST(req: NextRequest, ctx: Ctx): Promise<Response> {
     }
   }
 
-  // Sincronização MetrikGraf: aceite cria O.S. idempotente e avança para Produção;
-  // recusa marca orçamento vinculado como 'recusado' (best-effort pós-commit da decisão).
-  try {
-    await tratarDecisaoPropostaGrafica(supabase, {
-      organizationId: authz.org.orgId,
-      userId: authz.user.id,
-      proposalId: id,
-      decisao: parsed.data.decisao,
-      requestId,
-      idioma: authz.user.idioma,
-    });
-  } catch (erro) {
-    logger.warn("proposal.decide: sincronização MetrikGraf falhou sem bloquear a decisão", {
-      propostaId: id,
-      organizationId: authz.org.orgId,
-      decisao: parsed.data.decisao,
-      erro: erro instanceof Error ? erro.message : String(erro),
-    });
-  }
-
   void audit({
     action: parsed.data.decisao === "aceita" ? "proposal.aceita" : "proposal.recusada",
     actorUserId: authz.user.id,
@@ -126,5 +157,12 @@ export async function POST(req: NextRequest, ctx: Ctx): Promise<Response> {
     requestId,
   });
 
-  return ok({ id, status: parsed.data.decisao }, { requestId });
+  return ok(
+    {
+      id,
+      status: parsed.data.decisao,
+      ...(osInfo ? { os_id: osInfo.osId, numero_os: osInfo.numeroOs } : {}),
+    },
+    { requestId },
+  );
 }

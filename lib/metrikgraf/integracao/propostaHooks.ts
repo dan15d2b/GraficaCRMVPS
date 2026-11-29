@@ -145,10 +145,18 @@ export async function sincronizarOrcamentoAposEnvioProposta(
   }
 }
 
+export class OsCreationSyncError extends Error {
+  readonly linkedOrcamento = true as const;
+  constructor(message: string) {
+    super(message);
+    this.name = "OsCreationSyncError";
+  }
+}
+
 /**
  * Hook pós-decisão de `POST /api/v1/proposals/[id]/decide`:
  * - `"aceita"`: gera O.S. idempotente (`criarOsDeOrcamento`) e avança o lead para Produção;
- * - `"recusada"`: marca o(s) orçamento(s) vinculados (ainda não convertidos) como `'recusado'`.
+ * - `"recusada"`: marca TODOS os orçamentos ativos vinculados (ainda não convertidos) como `'recusado'`.
  */
 export async function tratarDecisaoPropostaGrafica(
   supabase: SupabaseClient,
@@ -160,76 +168,81 @@ export async function tratarDecisaoPropostaGrafica(
     requestId?: string;
     idioma?: Idioma;
   },
-): Promise<{ osCriadas: string[]; orcamentosRecusados: number }> {
+): Promise<{
+  osCriadas: string[];
+  osInfo: { osId: string; numeroOs: string } | null;
+  orcamentosRecusados: number;
+}> {
   const { data, error } = await supabase
     .from("mg_orcamentos")
     .select("id, status, lead_id, contact_id, codigo_exibicao, ativo")
     .eq("organization_id", params.organizationId)
     .eq("proposal_id", params.proposalId)
     .eq("ativo", true)
-    .order("revisao", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .order("revisao", { ascending: false });
 
   if (error) {
-    throw new Error(`tratarDecisaoPropostaGrafica.select: ${error.message}`);
+    throw new OsCreationSyncError(`tratarDecisaoPropostaGrafica.select: ${error.message}`);
   }
 
   const orcs = asRows(data).filter((o) => o.ativo !== false && typeof o.id === "string");
   if (orcs.length === 0) {
-    return { osCriadas: [], orcamentosRecusados: 0 };
+    return { osCriadas: [], osInfo: null, orcamentosRecusados: 0 };
   }
 
   if (params.decisao === "aceita") {
-    const osCriadas: string[] = [];
-    for (const orc of orcs) {
-      const osRes = await criarOsDeOrcamento(
+    const primaryOrc = orcs[0]!;
+    let osRes: { osId: string; numeroOs: string; created: boolean };
+    try {
+      osRes = await criarOsDeOrcamento(
         supabase,
         params.organizationId,
         params.userId,
-        String(orc.id),
+        String(primaryOrc.id),
         {
           requestId: params.requestId,
           idioma: params.idioma,
         },
       );
-      osCriadas.push(osRes.osId);
-
-      if (typeof orc.lead_id === "string" && orc.lead_id) {
-        void emitLeadActivity(supabase, {
-          organizationId: params.organizationId,
-          leadId: orc.lead_id,
-          contactId: typeof orc.contact_id === "string" ? orc.contact_id : null,
-          type: "proposal_accepted",
-          sourceModule: "metrikgraf_orcamentos",
-          sourceId: osRes.osId,
-          actor: { type: "user", id: params.userId },
-          reason: `O.S. ${osRes.numeroOs} criada automaticamente após aceite da proposta`,
-        });
-      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new OsCreationSyncError(`tratarDecisaoPropostaGrafica.criarOs: ${msg}`);
     }
-    return { osCriadas, orcamentosRecusados: 0 };
+
+    if (typeof primaryOrc.lead_id === "string" && primaryOrc.lead_id) {
+      void emitLeadActivity(supabase, {
+        organizationId: params.organizationId,
+        leadId: primaryOrc.lead_id,
+        contactId: typeof primaryOrc.contact_id === "string" ? primaryOrc.contact_id : null,
+        type: "proposal_accepted",
+        sourceModule: "metrikgraf_orcamentos",
+        sourceId: osRes.osId,
+        actor: { type: "user", id: params.userId },
+        reason: `O.S. ${osRes.numeroOs} criada automaticamente após aceite da proposta`,
+      });
+    }
+
+    return {
+      osCriadas: [osRes.osId],
+      osInfo: { osId: osRes.osId, numeroOs: osRes.numeroOs },
+      orcamentosRecusados: 0,
+    };
   }
 
   const nowIso = new Date().toISOString();
-  const idsParaRecusar = orcs
-    .filter((o) => o.status !== "convertido_os" && o.status !== "recusado")
-    .map((o) => String(o.id));
+  const { data: refusedRows, error: updErr } = await supabase
+    .from("mg_orcamentos")
+    .update({ status: "recusado", updated_at: nowIso })
+    .eq("organization_id", params.organizationId)
+    .eq("proposal_id", params.proposalId)
+    .eq("ativo", true)
+    .neq("status", "convertido_os")
+    .neq("status", "recusado")
+    .select("id");
 
-  if (idsParaRecusar.length > 0) {
-    const updQuery = supabase
-      .from("mg_orcamentos")
-      .update({ status: "recusado", updated_at: nowIso })
-      .eq("organization_id", params.organizationId);
-    const { error: updErr } =
-      idsParaRecusar.length === 1
-        ? await updQuery.eq("id", idsParaRecusar[0]!)
-        : await updQuery.in("id", idsParaRecusar);
-
-    if (updErr) {
-      throw new Error(`tratarDecisaoPropostaGrafica.recusar: ${updErr.message}`);
-    }
+  if (updErr) {
+    throw new OsCreationSyncError(`tratarDecisaoPropostaGrafica.recusar: ${updErr.message}`);
   }
 
-  return { osCriadas: [], orcamentosRecusados: idsParaRecusar.length };
+  return { osCriadas: [], osInfo: null, orcamentosRecusados: asRows(refusedRows).length };
 }

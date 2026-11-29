@@ -40,6 +40,7 @@ import { observeServiceOrigin } from "@/lib/atendimento/origem";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { logger } from "@/lib/logger";
+import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
 import {
   tratarPerdaNegocioGrafica,
   validarTravaEtapaGrafica,
@@ -253,21 +254,28 @@ export async function POST(req: NextRequest): Promise<Response> {
         message: "",
         leadIds: [],
       };
-      for (const linha of visible) {
-        if (linha.stage_id === etapaDeDestino.id) continue;
-        const travaGrafica = await validarTravaEtapaGrafica(
-          supabase,
-          organizationId,
-          linha.id,
-          etapaDeDestino as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
-        );
-        if (!travaGrafica.ok) {
-          if (!travasBloqueadas.code) {
-            travasBloqueadas.code = travaGrafica.code;
-            travasBloqueadas.message = t(travaGrafica.message);
+      try {
+        for (const linha of visible) {
+          if (linha.stage_id === etapaDeDestino.id) continue;
+          const travaGrafica = await validarTravaEtapaGrafica(
+            supabase,
+            organizationId,
+            linha.id,
+            etapaDeDestino as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
+          );
+          if (!travaGrafica.ok) {
+            if (!travasBloqueadas.code) {
+              travasBloqueadas.code = travaGrafica.code;
+              travasBloqueadas.message = t(travaGrafica.message);
+            }
+            travasBloqueadas.leadIds.push(linha.id);
           }
-          travasBloqueadas.leadIds.push(linha.id);
         }
+      } catch (err) {
+        if (err instanceof ApiError || err instanceof RepoError) {
+          return fail(err.code, err.message, err.status, { requestId });
+        }
+        throw err;
       }
       if (travasBloqueadas.leadIds.length > 0) {
         return fail(travasBloqueadas.code, travasBloqueadas.message, 422, {

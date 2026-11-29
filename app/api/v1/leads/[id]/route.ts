@@ -15,6 +15,7 @@ import { type NextRequest } from "next/server";
 import { resolveAuthDual, tetoDeEscritaDoToken } from "@/lib/api/auth-dual";
 import { ApiError } from "@/lib/api/types";
 import { ok, fail } from "@/lib/api/wrappers";
+import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
 import { updateLeadSchema, validateRequest } from "@/lib/schemas";
 
 import { updateLeadHandler } from "../_handler";
@@ -72,6 +73,12 @@ export async function PATCH(
     return ok(updated, { requestId });
   } catch (err) {
     if (err instanceof ApiError) {
+      return fail(err.code, err.message, err.status, {
+        ...(err.details ? { details: err.details as Record<string, unknown> } : {}),
+        requestId,
+      });
+    }
+    if (err instanceof RepoError) {
       return fail(err.code, err.message, err.status, { requestId });
     }
     throw err;

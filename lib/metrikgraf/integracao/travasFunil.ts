@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { ApiError } from "@/lib/api/types";
 import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
 
 export type TipoEtapaFunilGrafica =
@@ -81,7 +82,7 @@ function asRows(data: unknown): Array<Record<string, unknown>> {
 export async function validarTravaEtapaGrafica(
   supabase: SupabaseClient,
   organizationId: string,
-  leadId: string,
+  leadId: string | null,
   targetStage: {
     id?: string;
     name?: string | null;
@@ -100,6 +101,20 @@ export async function validarTravaEtapaGrafica(
     return { ok: true };
   }
 
+  if (!leadId) {
+    return tipo === "acompanhar_proposta"
+      ? {
+          ok: false,
+          code: "mg_orcamento_nao_enviado_whatsapp",
+          message: MSG_TRAVA_ACOMPANHAR_PROPOSTA,
+        }
+      : {
+          ok: false,
+          code: "mg_os_obrigatoria_producao",
+          message: MSG_TRAVA_PRODUCAO_OS,
+        };
+  }
+
   if (tipo === "acompanhar_proposta") {
     const { data, error } = await supabase
       .from("mg_orcamentos")
@@ -111,10 +126,12 @@ export async function validarTravaEtapaGrafica(
       .limit(5);
 
     if (error) {
-      throw new RepoError(
-        "internal_error",
-        `Falha ao validar orçamento enviado pelo WhatsApp: ${error.message}`,
+      throw new ApiError(
         500,
+        "internal_error",
+        undefined,
+        "",
+        `Falha ao validar orçamento enviado pelo WhatsApp: ${error.message}`,
       );
     }
 
@@ -140,10 +157,12 @@ export async function validarTravaEtapaGrafica(
     .limit(5);
 
   if (error) {
-    throw new RepoError(
-      "internal_error",
-      `Falha ao validar Ordem de Serviço vinculada ao negócio: ${error.message}`,
+    throw new ApiError(
       500,
+      "internal_error",
+      undefined,
+      "",
+      `Falha ao validar Ordem de Serviço vinculada ao negócio: ${error.message}`,
     );
   }
 
@@ -233,6 +252,8 @@ export async function tratarPerdaNegocioGrafica(
       (r) =>
         r.ativo !== false &&
         r.etapa_kanban !== "entregue" &&
+        r.etapa_kanban !== "entregue_concluido" &&
+        r.etapa_kanban !== "cancelada" &&
         r.alerta_negocio_perdido !== true &&
         typeof r.id === "string",
     )

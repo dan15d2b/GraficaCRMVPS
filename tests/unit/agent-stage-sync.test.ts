@@ -14,7 +14,7 @@ import {
 } from "@/lib/agent-engine/edge/crm/move-lead-stage";
 
 vi.mock("@/lib/leads/activity-emitter", async (orig) => ({
-  ...(await orig<typeof import("@/lib/leads/activity-emitter")>()),
+  ...(await orig<Record<string, unknown>>()),
   emitLeadActivity: vi.fn(async () => ({ ok: true })),
 }));
 
@@ -122,6 +122,10 @@ interface Cenario {
   rpcError?: { message: string } | null;
   /** O `crm_pipelines.settings` que a régua de campos obrigatórios lê (#1536). */
   funil?: Resposta;
+  /** Orçamentos MetrikGraf vinculados ao lead (trava rígida de Proposta). */
+  orcamentos?: Resposta;
+  /** Ordens de serviço MetrikGraf vinculadas ao lead (trava rígida de Produção). */
+  ordensServico?: Resposta;
 }
 
 const ORG = "org-1";
@@ -136,6 +140,8 @@ function cenario(over: Partial<Cenario> = {}): Cenario {
   return {
     leads: { data: [LEAD], error: null },
     stages: { data: STAGES, error: null },
+    orcamentos: { data: [{ id: "orc-1", enviado_whatsapp_em: "2026-01-01T00:00:00Z", ativo: true }], error: null },
+    ordensServico: { data: [], error: null },
     update: { data: [{ id: LEAD.id }], error: null },
     ...over,
   };
@@ -185,6 +191,7 @@ function fakeAdmin(c: Cenario, rpcs: ChamadaRpc[] = []) {
         },
         limit: () => b,
         eq: () => b,
+        not: () => b,
         maybeSingle: () =>
           Promise.resolve(
             tabela === "crm_leads" && b._topo
@@ -200,7 +207,11 @@ function fakeAdmin(c: Cenario, rpcs: ChamadaRpc[] = []) {
               : { ...c.update, data: null } // UPDATE sem .select() não devolve linha nenhuma
             : tabela === "crm_leads"
               ? c.leads
-              : c.stages;
+              : tabela === "mg_orcamentos"
+                ? (c.orcamentos ?? { data: [], error: null })
+                : tabela === "mg_ordens_servico"
+                  ? (c.ordensServico ?? { data: [], error: null })
+                  : c.stages;
           return Promise.resolve(r).then(onF, onR);
         },
       };
@@ -428,5 +439,16 @@ describe("o assistente move pela MESMA régua dos outros caminhos (#1536)", () =
     );
     expect(r.ok ? null : r.reason).toBe("campos_obrigatorios");
     expect(r.ok ? null : r.detail).toContain("Concorrente");
+  });
+
+  it("[Fix 3] trava rígida MetrikGraf bloqueia envio pelo assistente sem orçamento enviado e marca motivo='trava_grafica'", async () => {
+    const r = await sincroniza(cenario({ orcamentos: { data: [], error: null } }));
+    expect(r).toMatchObject({
+      moveu: false,
+      motivo: "trava_grafica",
+      stageName: "Proposta enviada",
+    });
+    expect(vi.mocked(emitLeadActivity)).not.toHaveBeenCalled();
+    expect(MIRROR_WARN_ONLY.has("trava_grafica")).toBe(true);
   });
 });

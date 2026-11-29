@@ -8,6 +8,10 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logger } from "@/lib/logger";
+import {
+  tratarPerdaNegocioGrafica,
+  validarTravaEtapaGrafica,
+} from "@/lib/metrikgraf/integracao/travasFunil";
 
 export interface MapeamentoDeEtapa {
   padraoTag: RegExp;
@@ -97,7 +101,7 @@ export async function sincronizarEtapaDoFunilPorTags(
       // 3. Buscar as etapas do pipeline do lead
       const { data: stages, error: stagesErr } = await supabase
         .from("crm_stages")
-        .select("id, name, is_won, is_lost")
+        .select("id, name, slug, is_won, is_lost")
         .eq("pipeline_id", lead.pipeline_id)
         .eq("organization_id", input.organizationId);
 
@@ -111,6 +115,42 @@ export async function sincronizarEtapaDoFunilPorTags(
       });
 
       if (!etapaEncontrada || etapaEncontrada.id === lead.stage_id) continue;
+
+      // 4b. Travas rígidas MetrikGraf antes de mover por etiqueta
+      let travaAprovada = true;
+      try {
+        const trava = await validarTravaEtapaGrafica(
+          supabase,
+          input.organizationId,
+          lead.id,
+          etapaEncontrada as {
+            id?: string;
+            name?: string | null;
+            slug?: string | null;
+            is_won?: boolean;
+            is_lost?: boolean;
+          },
+        );
+        if (!trava.ok) {
+          travaAprovada = false;
+          logger.warn("[sincronia-tags-funil] movimentação ignorada pela trava gráfica", {
+            organizationId: input.organizationId,
+            conversationId: input.conversationId,
+            leadId: lead.id,
+            stageId: etapaEncontrada.id,
+            stageName: etapaEncontrada.name,
+            code: trava.code,
+          });
+        }
+      } catch (travaErr) {
+        travaAprovada = false;
+        logger.warn("[sincronia-tags-funil] falha ao validar trava gráfica — movimento ignorado", {
+          organizationId: input.organizationId,
+          leadId: lead.id,
+          erro: travaErr instanceof Error ? travaErr.message : String(travaErr),
+        });
+      }
+      if (!travaAprovada) continue;
 
       // 5. Atualizar o lead para a nova etapa
       const updateData: Record<string, unknown> = {
@@ -137,6 +177,18 @@ export async function sincronizarEtapaDoFunilPorTags(
       if (!updateErr) {
         movidosCount++;
         nomeEtapaDestino = etapaEncontrada.name;
+
+        if (etapaEncontrada.is_lost && lead.status !== "lost") {
+          try {
+            await tratarPerdaNegocioGrafica(supabase, input.organizationId, lead.id);
+          } catch (perdaErr) {
+            logger.warn("[sincronia-tags-funil] falha ao sincronizar perda com orçamento/O.S.", {
+              organizationId: input.organizationId,
+              leadId: lead.id,
+              erro: perdaErr instanceof Error ? perdaErr.message : String(perdaErr),
+            });
+          }
+        }
 
         // 6. Emitir evento lead.stage_changed no event_log para disparar follow-ups
         try {

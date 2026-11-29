@@ -380,6 +380,8 @@ export function OrcamentosWorkspaceView({
           enviadoEm: string;
           simulado: boolean;
           avancouEtapa: boolean;
+          movedStageId?: string | null;
+          stageMoveWarning?: string | null;
           etapaNome: string | null;
           record: OrcamentoRecord;
         };
@@ -423,6 +425,9 @@ export function OrcamentosWorkspaceView({
             ? t("Orçamento enviado via WhatsApp e negócio movido para Acompanhar Proposta.")
             : `${t("Enviado no WhatsApp em")} ${new Date(sendRes.enviadoEm).toLocaleDateString(locale)}`,
         );
+      }
+      if (sendRes.stageMoveWarning) {
+        toast.info(sendRes.stageMoveWarning);
       }
     } catch (err) {
       toast.error(extractMgApiError(err, t("Erro ao enviar orçamento pelo WhatsApp.")));

@@ -35,6 +35,7 @@ import {
 } from "@/lib/leads/campos-exigidos";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { logger } from "@/lib/logger";
+import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
 import {
   tratarPerdaNegocioGrafica,
   validarTravaEtapaGrafica,
@@ -156,17 +157,24 @@ export async function POST(
   const mesmaEtapa = input.stage_id === lead.stage_id;
 
   if (!mesmaEtapa) {
-    const travaGrafica = await validarTravaEtapaGrafica(
-      supabase,
-      lead.organization_id,
-      leadId,
-      stage as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
-    );
-    if (!travaGrafica.ok) {
-      return fail(travaGrafica.code, t(travaGrafica.message), 422, {
-        requestId,
-        details: { lead_id: leadId, stage_id: stage.id },
-      });
+    try {
+      const travaGrafica = await validarTravaEtapaGrafica(
+        supabase,
+        lead.organization_id,
+        leadId,
+        stage as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
+      );
+      if (!travaGrafica.ok) {
+        return fail(travaGrafica.code, t(travaGrafica.message), 422, {
+          requestId,
+          details: { lead_id: leadId, stage_id: stage.id },
+        });
+      }
+    } catch (err) {
+      if (err instanceof ApiError || err instanceof RepoError) {
+        return fail(err.code, err.message, err.status, { requestId });
+      }
+      throw err;
     }
   }
 

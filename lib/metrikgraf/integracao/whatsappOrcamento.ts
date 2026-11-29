@@ -35,6 +35,8 @@ export interface EnviarOrcamentoWhatsAppResult {
   enviadoEm: string;
   simulado: boolean;
   avancouEtapa: boolean;
+  movedStageId: string | null;
+  stageMoveWarning: string | null;
   etapaNome: string | null;
   record: OrcamentoRecord;
 }
@@ -150,12 +152,70 @@ export async function enviarOrcamentoWhatsAppEAvancar(
     throw new RepoError("validation_failed", "Orçamento inativo não pode ser enviado pelo WhatsApp.", 422);
   }
 
-  const propResult = await gerarOuAtualizarPropostaDoOrcamento(
-    supabase,
-    ctx.organizationId,
-    ctx.userId,
-    orcamentoId,
-  );
+  let propResult: Awaited<ReturnType<typeof gerarOuAtualizarPropostaDoOrcamento>> | null = null;
+  const existingProposalId =
+    typeof initialOrc.proposal_id === "string" && isUuid(initialOrc.proposal_id)
+      ? initialOrc.proposal_id
+      : null;
+  const existingContactId =
+    typeof initialOrc.contact_id === "string" && isUuid(initialOrc.contact_id)
+      ? initialOrc.contact_id
+      : null;
+  const existingLeadId =
+    typeof initialOrc.lead_id === "string" && isUuid(initialOrc.lead_id)
+      ? initialOrc.lead_id
+      : null;
+
+  if (existingProposalId && existingContactId && existingLeadId) {
+    const { data: existingProp, error: existingPropErr } = await admin
+      .from("crm_proposals")
+      .select("id, status, total_cents")
+      .eq("organization_id", ctx.organizationId)
+      .eq("id", existingProposalId)
+      .maybeSingle();
+
+    if (existingPropErr) {
+      throw new RepoError(
+        "internal_error",
+        `Falha ao verificar proposta comercial vinculada: ${existingPropErr.message}`,
+        500,
+      );
+    }
+
+    const typedExistingProp = existingProp as {
+      id: string;
+      status?: string;
+      total_cents?: number | null;
+    } | null;
+
+    if (
+      typedExistingProp &&
+      (typedExistingProp.status === "enviada" || typedExistingProp.status === "aceita")
+    ) {
+      const valorTotalReais = Math.max(0, Number(initialOrc.valor_total ?? 0));
+      propResult = {
+        proposalId: typedExistingProp.id,
+        contactId: existingContactId,
+        leadId: existingLeadId,
+        createdContact: false,
+        createdLead: false,
+        updatedProposal: false,
+        totalCents:
+          typedExistingProp.total_cents != null
+            ? Number(typedExistingProp.total_cents)
+            : Math.round(valorTotalReais * 100),
+      };
+    }
+  }
+
+  if (!propResult) {
+    propResult = await gerarOuAtualizarPropostaDoOrcamento(
+      supabase,
+      ctx.organizationId,
+      ctx.userId,
+      orcamentoId,
+    );
+  }
 
   const [{ data: orcData, error: orcErr }, { data: itensData, error: itensErr }, configFinanceira] =
     await Promise.all([
@@ -404,6 +464,8 @@ export async function enviarOrcamentoWhatsAppEAvancar(
   }
 
   let avancouEtapa = false;
+  let movedStageId: string | null = null;
+  let stageMoveWarning: string | null = null;
   let etapaNome: string | null = null;
 
   const { data: leadRow, error: leadSelErr } = await admin
@@ -425,17 +487,17 @@ export async function enviarOrcamentoWhatsAppEAvancar(
       status?: string;
     };
 
-    const { error: valUpdErr } = await admin
-      .from("crm_leads")
-      .update({ value_cents: propResult.totalCents })
-      .eq("organization_id", ctx.organizationId)
-      .eq("id", typedLead.id);
-
-    if (valUpdErr) {
-      throw new RepoError("internal_error", `Falha ao sincronizar valor do negócio: ${valUpdErr.message}`, 500);
-    }
-
     if (typedLead.status === "open") {
+      const { error: valUpdErr } = await admin
+        .from("crm_leads")
+        .update({ value_cents: propResult.totalCents })
+        .eq("organization_id", ctx.organizationId)
+        .eq("id", typedLead.id);
+
+      if (valUpdErr) {
+        throw new RepoError("internal_error", `Falha ao sincronizar valor do negócio: ${valUpdErr.message}`, 500);
+      }
+
       const acompanharStageId = await encontrarEtapaDoFunilPorTipo(
         admin,
         ctx.organizationId,
@@ -459,14 +521,30 @@ export async function enviarOrcamentoWhatsAppEAvancar(
             requestId,
             idioma,
           };
-          await moveLeadHandler(admin, moveCtx, typedLead.id, {
-            to_stage_id: acompanharStageId,
-            reason: simulado
-              ? `Orçamento ${codigoExibicao} enviado (simulado local)`
-              : `Orçamento ${codigoExibicao} enviado via WhatsApp`,
-            origem_sincronizacao: "metrikgraf_sync",
-          });
-          avancouEtapa = true;
+          try {
+            await moveLeadHandler(admin, moveCtx, typedLead.id, {
+              to_stage_id: acompanharStageId,
+              reason: simulado
+                ? `Orçamento ${codigoExibicao} enviado (simulado local)`
+                : `Orçamento ${codigoExibicao} enviado via WhatsApp`,
+              origem_sincronizacao: "metrikgraf_sync",
+            });
+            avancouEtapa = true;
+            movedStageId = acompanharStageId;
+          } catch (moveErr) {
+            stageMoveWarning =
+              moveErr instanceof Error ? moveErr.message : String(moveErr);
+            logger.warn(
+              "whatsappOrcamento: WhatsApp enviado, mas não foi possível mover o negócio automaticamente",
+              {
+                organizationId: ctx.organizationId,
+                orcamentoId,
+                leadId: typedLead.id,
+                acompanharStageId,
+                aviso: stageMoveWarning,
+              },
+            );
+          }
         }
       }
     }
@@ -514,6 +592,8 @@ export async function enviarOrcamentoWhatsAppEAvancar(
     enviadoEm: nowIso,
     simulado,
     avancouEtapa,
+    movedStageId,
+    stageMoveWarning,
     etapaNome,
     record: mapOrcamentoRow(
       updatedOrcData as Record<string, unknown>,

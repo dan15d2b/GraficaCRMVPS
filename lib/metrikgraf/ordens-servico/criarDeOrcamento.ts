@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Actor, HandlerCtx } from "@/lib/api/handlers/types";
 import { audit } from "@/lib/audit";
 import type { Idioma } from "@/lib/i18n/idiomas";
+import { logger } from "@/lib/logger";
 import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
 import { encontrarEtapaDoFunilPorTipo } from "@/lib/metrikgraf/integracao/travasFunil";
 import type { OsEtapaKanban } from "@/lib/metrikgraf/validators/ordensServico";
@@ -199,19 +200,11 @@ function buildSnapshotProducao(
   };
 }
 
-/**
- * Helper compartilhado idempotente (Ruling 2) que cria uma Ordem de Serviço (`mg_ordens_servico`)
- * a partir de um orçamento técnico (`mg_orcamentos`), atualiza `status = 'convertido_os'` e,
- * quando há `lead_id` aberto, move o negócio no CRM para a etapa "Em Produção" passando
- * `origem_sincronizacao: "metrikgraf_sync"` para evitar qualquer laço de sincronização.
- */
-export async function criarOsDeOrcamento(
+async function findExistingOsDeOrcamento(
   supabase: SupabaseClient,
   orgId: string,
-  userId: string,
   orcamentoId: string,
-  opcoes: CriarOsDeOrcamentoOpcoes = {},
-): Promise<CriarOsDeOrcamentoResult> {
+): Promise<CriarOsDeOrcamentoResult | null> {
   const { data: existingList, error: existingErr } = await supabase
     .from("mg_ordens_servico")
     .select("id, codigo_exibicao, numero_sequencial, ativo")
@@ -246,6 +239,24 @@ export async function criarOsDeOrcamento(
       created: false,
     };
   }
+  return null;
+}
+
+/**
+ * Helper compartilhado idempotente (Ruling 2) que cria uma Ordem de Serviço (`mg_ordens_servico`)
+ * a partir de um orçamento técnico (`mg_orcamentos`), atualiza `status = 'convertido_os'` e,
+ * quando há `lead_id` aberto, move o negócio no CRM para a etapa "Em Produção" passando
+ * `origem_sincronizacao: "metrikgraf_sync"` para evitar qualquer laço de sincronização.
+ */
+export async function criarOsDeOrcamento(
+  supabase: SupabaseClient,
+  orgId: string,
+  userId: string,
+  orcamentoId: string,
+  opcoes: CriarOsDeOrcamentoOpcoes = {},
+): Promise<CriarOsDeOrcamentoResult> {
+  const existing = await findExistingOsDeOrcamento(supabase, orgId, orcamentoId);
+  if (existing) return existing;
 
   const { data: orcData, error: orcErr } = await supabase
     .from("mg_orcamentos")
@@ -361,79 +372,109 @@ export async function criarOsDeOrcamento(
     { id: "chk-acabamento", texto: "Validar acabamentos e conferência final", concluido: false },
   ];
 
-  const { data: maxRow, error: maxErr } = await supabase
-    .from("mg_ordens_servico")
-    .select("numero_sequencial")
-    .eq("organization_id", orgId)
-    .order("numero_sequencial", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (maxErr) {
-    throw new RepoError("internal_error", `Falha ao alocar número da O.S.: ${maxErr.message}`, 500);
-  }
-
-  const nextSeq = Math.max(
-    1,
-    Number((maxRow as { numero_sequencial?: number } | null)?.numero_sequencial ?? 0) + 1,
-  );
   const year = new Date().getUTCFullYear();
-  const numeroOs = formatNumeroOs(nextSeq, year);
-  const nowIso = new Date().toISOString();
   const orcCodigo = typeof orcRow.codigo_exibicao === "string" ? orcRow.codigo_exibicao : null;
   const leadId = typeof orcRow.lead_id === "string" && orcRow.lead_id ? orcRow.lead_id : null;
   const contactId = typeof orcRow.contact_id === "string" && orcRow.contact_id ? orcRow.contact_id : null;
 
-  const { data: insertedOs, error: insErr } = await supabase
-    .from("mg_ordens_servico")
-    .insert({
-      organization_id: orgId,
-      numero_sequencial: nextSeq,
-      codigo_exibicao: numeroOs,
-      orcamento_id: orcamentoId,
-      orcamento_codigo: orcCodigo,
-      orcamento_item_id: firstItem && typeof firstItem.id === "string" ? firstItem.id : null,
-      lead_id: leadId,
-      contact_id: contactId,
-      cliente_snapshot_json: clienteSnapshotJson,
-      vendedor_nome: String(orcRow.vendedor_nome ?? "Atendimento Comercial"),
-      titulo_servico: tituloServico,
-      tipo_orcamento_nome: tipoOrcamentoNome,
-      quantidade,
-      unidade_comercial: unidadeComercial,
-      prazo_entrega: addBusinessDaysIso(new Date(), prazoDias),
-      modalidade_entrega: opcoes.modalidadeEntrega ?? "Retirada no Balcão",
-      local_entrega: opcoes.localEntrega ?? null,
-      etapa_kanban: opcoes.etapaKanbanInicial ?? "aguardando_arte",
-      status_arte: "pendente",
-      bloquear_producao_sem_sinal: Boolean(opcoes.bloquearProducaoSemSinal ?? false),
-      alerta_negocio_perdido: false,
-      condicao_pagamento: condicaoPagamento,
-      condicao_pagamento_texto: String(
-        orcRow.condicao_pagamento_texto ?? "PIX — 50% entrada + 50% na entrega",
-      ),
-      forma_pagamento_prevista: formaPagamento,
-      valor_total: valorTotal,
-      valor_entrada_previsto: valorEntradaPrevisto,
-      instrucoes_tecnicas:
-        typeof orcRow.instrucoes_tecnicas_internas === "string"
-          ? orcRow.instrucoes_tecnicas_internas
-          : "",
-      checklist_json: checklistJson,
-      snapshot_producao_json: snapshotProducaoJson,
-      ordem_coluna: 0,
-      ativo: true,
-    })
-    .select("id, codigo_exibicao")
-    .single();
+  let insertedOs: Record<string, unknown> | null = null;
+  let lastInsertErr: { message?: string; code?: string } | null = null;
+  let numeroOs = formatNumeroOs(1, year);
 
-  if (insErr || !insertedOs) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { data: maxRow, error: maxErr } = await supabase
+      .from("mg_ordens_servico")
+      .select("numero_sequencial")
+      .eq("organization_id", orgId)
+      .order("numero_sequencial", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (maxErr) {
+      throw new RepoError("internal_error", `Falha ao alocar número da O.S.: ${maxErr.message}`, 500);
+    }
+
+    const nextSeq = Math.max(
+      1,
+      Number((maxRow as { numero_sequencial?: number } | null)?.numero_sequencial ?? 0) + 1,
+    );
+    numeroOs = formatNumeroOs(nextSeq, year);
+
+    const { data: attemptOs, error: attemptErr } = await supabase
+      .from("mg_ordens_servico")
+      .insert({
+        organization_id: orgId,
+        numero_sequencial: nextSeq,
+        codigo_exibicao: numeroOs,
+        orcamento_id: orcamentoId,
+        orcamento_codigo: orcCodigo,
+        orcamento_item_id: firstItem && typeof firstItem.id === "string" ? firstItem.id : null,
+        lead_id: leadId,
+        contact_id: contactId,
+        cliente_snapshot_json: clienteSnapshotJson,
+        vendedor_nome: String(orcRow.vendedor_nome ?? "Atendimento Comercial"),
+        titulo_servico: tituloServico,
+        tipo_orcamento_nome: tipoOrcamentoNome,
+        quantidade,
+        unidade_comercial: unidadeComercial,
+        prazo_entrega: addBusinessDaysIso(new Date(), prazoDias),
+        modalidade_entrega: opcoes.modalidadeEntrega ?? "Retirada no Balcão",
+        local_entrega: opcoes.localEntrega ?? null,
+        etapa_kanban: opcoes.etapaKanbanInicial ?? "aguardando_arte",
+        status_arte: "pendente",
+        bloquear_producao_sem_sinal: Boolean(opcoes.bloquearProducaoSemSinal ?? false),
+        alerta_negocio_perdido: false,
+        condicao_pagamento: condicaoPagamento,
+        condicao_pagamento_texto: String(
+          orcRow.condicao_pagamento_texto ?? "PIX — 50% entrada + 50% na entrega",
+        ),
+        forma_pagamento_prevista: formaPagamento,
+        valor_total: valorTotal,
+        valor_entrada_previsto: valorEntradaPrevisto,
+        instrucoes_tecnicas:
+          typeof orcRow.instrucoes_tecnicas_internas === "string"
+            ? orcRow.instrucoes_tecnicas_internas
+            : "",
+        checklist_json: checklistJson,
+        snapshot_producao_json: snapshotProducaoJson,
+        ordem_coluna: 0,
+        ativo: true,
+      })
+      .select("id, codigo_exibicao")
+      .single();
+
+    if (!attemptErr && attemptOs) {
+      insertedOs = attemptOs as Record<string, unknown>;
+      break;
+    }
+
+    lastInsertErr = (attemptErr ?? { message: "erro desconhecido" }) as {
+      message?: string;
+      code?: string;
+    };
+
+    if (lastInsertErr.code === "23505") {
+      const racedOs = await findExistingOsDeOrcamento(supabase, orgId, orcamentoId);
+      if (racedOs) return racedOs;
+      continue;
+    }
+
     throw new RepoError(
       "internal_error",
-      `Falha ao criar Ordem de Serviço: ${insErr?.message ?? "erro desconhecido"}`,
+      `Falha ao criar Ordem de Serviço: ${lastInsertErr.message ?? "erro desconhecido"}`,
       500,
     );
   }
+
+  if (!insertedOs) {
+    throw new RepoError(
+      "internal_error",
+      `Falha ao criar Ordem de Serviço após tentativas concorrentes: ${lastInsertErr?.message ?? "conflito de numeração"}`,
+      500,
+    );
+  }
+
+  const nowIso = new Date().toISOString();
 
   const osId = String((insertedOs as { id: string }).id);
   const osCode = String((insertedOs as { codigo_exibicao?: string }).codigo_exibicao ?? numeroOs);
@@ -506,11 +547,21 @@ export async function criarOsDeOrcamento(
           requestId,
           idioma: opcoes.idioma ?? "pt-BR",
         };
-        await moveLeadHandler(supabase, ctx, typedLead.id, {
-          to_stage_id: producaoStageId,
-          reason: `O.S. ${osCode} gerada a partir do orçamento ${orcCodigo ?? orcamentoId}`,
-          origem_sincronizacao: "metrikgraf_sync",
-        });
+        try {
+          await moveLeadHandler(supabase, ctx, typedLead.id, {
+            to_stage_id: producaoStageId,
+            reason: `O.S. ${osCode} gerada a partir do orçamento ${orcCodigo ?? orcamentoId}`,
+            origem_sincronizacao: "metrikgraf_sync",
+          });
+        } catch (moveErr) {
+          logger.warn("criarOsDeOrcamento: O.S. criada, mas não foi possível mover lead para Produção", {
+            organizationId: orgId,
+            orcamentoId,
+            osId,
+            leadId: typedLead.id,
+            erro: moveErr instanceof Error ? moveErr.message : String(moveErr),
+          });
+        }
       }
     }
   }

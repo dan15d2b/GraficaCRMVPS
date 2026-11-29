@@ -51,6 +51,7 @@ export type MirrorReason =
    * dado falta. O `detalhe` vem de `recusaDeCamposObrigatorios`, com os rótulos.
    */
   | 'campos_obrigatorios'
+  | 'trava_grafica'
   | 'crm_error'
   | 'crm_unavailable';
 
@@ -93,6 +94,7 @@ export type MirrorResult =
 export const MIRROR_WARN_ONLY: ReadonlySet<MirrorReason> = new Set<MirrorReason>([
   'not_configured',
   'human_conflict',
+  'trava_grafica',
 ]);
 
 /** O aviso que vai para a Central quando o espelho recusa — `null` = warn-only. */
@@ -366,6 +368,10 @@ export async function mirrorLeadStageToCrm(
       campos_obrigatorios: {
         reason: 'campos_obrigatorios',
         detail: 'a etapa de destino exige campos que o negócio não tem preenchidos',
+      },
+      trava_grafica: {
+        reason: 'trava_grafica',
+        detail: 'movimento bloqueado pelas travas rígidas da gráfica',
       },
       ambiguo: {
         reason: 'not_configured',

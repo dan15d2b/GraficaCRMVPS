@@ -24,6 +24,7 @@ import { decideMotivoDaPerda, recusaDeMotivoDaPerdaPeloBanco } from "@/lib/leads
 export interface EstagioCandidato {
   id: string;
   name: string;
+  slug?: string | null;
   agent_stage_hint: string | null;
   is_archived: boolean;
   /**
@@ -143,6 +144,7 @@ import { resolveActiveLeadForContact } from "@/lib/leads/active-lead";
 import { stageChangeReason } from "@/lib/leads/activity-emitter";
 import { podeOperarNoFunil } from "./escopo-de-funil";
 import { lerPosicaoDeEntrada } from "@/lib/leads/posicao-de-entrada";
+import { validarTravaEtapaGrafica } from "@/lib/metrikgraf/integracao/travasFunil";
 
 export interface ResultadoDaSincronizacao {
   moveu: boolean;
@@ -193,6 +195,7 @@ export interface ResultadoDaSincronizacao {
      * da #917 com outro nome.
      */
     | "campos_obrigatorios"
+    | "trava_grafica"
     | "falha_de_escrita"
     | "indisponivel";
   leadId?: string;
@@ -301,7 +304,7 @@ export async function sincronizaEstagioDoAgente(
     // `is_lost` entra porque a decisão de perda (#917) é sobre esta coluna: sem
     // ela, etapa de perda é indistinguível de etapa comum e o agente escreveria a
     // etapa que o banco recusa — recusa que chega ao worker como falha de escrita.
-    .select("id, name, agent_stage_hint, is_archived, is_lost, is_won")
+    .select("id, name, slug, agent_stage_hint, is_archived, is_lost, is_won")
     .eq("pipeline_id", lead.pipeline_id);
   // Mesmo motivo do SELECT acima: sem esta linha, banco fora = pipeline sem
   // hint nenhum = "sem_mapeamento", e o incidente se disfarça de configuração.
@@ -366,6 +369,51 @@ export async function sincronizaEstagioDoAgente(
       // O destino JÁ resolvido conhece o nome da etapa do funil (#3148) — o aviso
       // da Central mostra "Proposta enviada", não o passo interno "negotiating".
       stageName: destino.stageName,
+    };
+  }
+
+  const stageAlvoInfo = (stageRows ?? []).find(
+    (s) => (s as { id?: string }).id === destino.stageId,
+  ) as
+    | {
+        id?: string;
+        name?: string | null;
+        slug?: string | null;
+        is_lost?: boolean | null;
+        is_won?: boolean | null;
+      }
+    | undefined;
+  let travaGrafica: { ok: true } | { ok: false; code: string; message: string };
+  try {
+    travaGrafica = await validarTravaEtapaGrafica(admin, input.organizationId, lead.id, {
+      id: destino.stageId,
+      name: destino.stageName,
+      slug: stageAlvoInfo?.slug ?? null,
+      is_won: Boolean(stageAlvoInfo?.is_won),
+      is_lost: Boolean(stageAlvoInfo?.is_lost),
+    });
+  } catch (err) {
+    return {
+      moveu: false,
+      motivo: "indisponivel",
+      leadId: lead.id,
+      detalhe: err instanceof Error ? err.message : String(err),
+    };
+  }
+  if (!travaGrafica.ok) {
+    logger.warn("[agent-stage-sync] movimento bloqueado por trava gráfica", {
+      organizationId: input.organizationId,
+      leadId: lead.id,
+      stageId: destino.stageId,
+      stageName: destino.stageName,
+      code: travaGrafica.code,
+    });
+    return {
+      moveu: false,
+      motivo: "trava_grafica",
+      leadId: lead.id,
+      stageName: destino.stageName,
+      detalhe: travaGrafica.message,
     };
   }
 
