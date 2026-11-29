@@ -26,6 +26,7 @@ export const dynamic = "force-dynamic";
 
 const fromOrcamentoBodySchema = z.object({
   orcamentoId: z.string().uuid("ID de orçamento inválido."),
+  itemIndex: z.number().int().min(0).optional(),
   marcarSinalPago: z.boolean().optional(),
   modalidadeEntrega: z.string().trim().min(2).optional(),
   localEntrega: z.string().nullable().optional(),
@@ -64,8 +65,16 @@ export async function GET(req: NextRequest): Promise<Response> {
       loadOrcamentosContextoOrg(supabase, authz.org.orgId),
     ]);
 
-    const sanitizedAux = sanitizarOrcamentoPorPapel(
+    const taxasPagamento = {
+      taxa_pix_pct: contexto.configFinanceira.taxa_pix_pct,
+      taxa_dinheiro_pct: contexto.configFinanceira.taxa_dinheiro_pct,
+      taxa_debito_pct: contexto.configFinanceira.taxa_debito_pct,
+      taxas_credito_parcelas_json: contexto.configFinanceira.taxas_credito_parcelas_json,
+    };
+
+    const sanitizedPayload = sanitizarOrcamentoPorPapel(
       {
+        ordens,
         orcamentosParaConverter,
         ...contexto,
         podeVerCustos,
@@ -75,8 +84,8 @@ export async function GET(req: NextRequest): Promise<Response> {
 
     return ok(
       {
-        ordens,
-        ...sanitizedAux,
+        ...sanitizedPayload,
+        taxasPagamento,
       },
       { requestId },
     );
@@ -92,6 +101,12 @@ export async function POST(req: NextRequest): Promise<Response> {
   const requestId = randomUUID();
   const authz = await requireRole("agent", { requestId, resource: "mg_ordens_servico" });
   if (!authz.ok) return authz.response;
+
+  const visRole = resolvePapelVisibilidade({
+    role: authz.org.role,
+    isPlatformAdmin: authz.user.is_platform_admin,
+    support: Boolean(authz.user.support),
+  });
 
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -123,6 +138,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           ator: { type: "user", id: authz.user.id },
           requestId,
           idioma: authz.user.idioma,
+          itemIndex: d.itemIndex,
           modalidadeEntrega: d.modalidadeEntrega,
           localEntrega: d.localEntrega,
         },
@@ -161,10 +177,13 @@ export async function POST(req: NextRequest): Promise<Response> {
       }
 
       return ok(
-        {
-          record,
-          created: osRes.created,
-        },
+        sanitizarOrcamentoPorPapel(
+          {
+            record,
+            created: osRes.created,
+          },
+          visRole,
+        ),
         { requestId, status: osRes.created ? 201 : 200 },
       );
     }
@@ -176,7 +195,10 @@ export async function POST(req: NextRequest): Promise<Response> {
     const created = await criarOsManualOrg(supabase, authz.org.orgId, authz.user.id, raw, {
       requestId,
     });
-    return ok({ record: created, created: true }, { requestId, status: 201 });
+    return ok(
+      sanitizarOrcamentoPorPapel({ record: created, created: true }, visRole),
+      { requestId, status: 201 },
+    );
   } catch (err) {
     return handleMgRepoError(err, requestId, "Erro ao criar Ordem de Serviço.");
   }

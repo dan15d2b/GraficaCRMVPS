@@ -6,6 +6,10 @@ import { requireRole } from "@/lib/auth/require-role";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 import { handleMgRepoError } from "@/lib/metrikgraf/apiHelpers";
 import {
+  resolvePapelVisibilidade,
+  sanitizarOrcamentoPorPapel,
+} from "@/lib/metrikgraf/orcamentos/visibilidade";
+import {
   atualizarStatusPagamentoOsOrg,
   registrarPagamentoOsOrg,
   removerPagamentoOsOrg,
@@ -53,13 +57,22 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<Response> {
       { requestId },
     );
 
+    const visRole = resolvePapelVisibilidade({
+      role: authz.org.role,
+      isPlatformAdmin: authz.user.is_platform_admin,
+      support: Boolean(authz.user.support),
+    });
+
     return ok(
-      {
-        record: res.os,
-        pagamentoId: res.pagamentoId,
-        financeiroLancamentoId: res.financeiroLancamentoId,
-        financeiro: res.financeiro,
-      },
+      sanitizarOrcamentoPorPapel(
+        {
+          record: res.os,
+          pagamentoId: res.pagamentoId,
+          financeiroLancamentoId: res.financeiroLancamentoId,
+          financeiro: res.financeiro,
+        },
+        visRole,
+      ),
       { requestId, status: 201 },
     );
   } catch (err) {
@@ -99,7 +112,12 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
       parsedBody.data.status,
       requestId,
     );
-    return ok({ record }, { requestId });
+    const visRole = resolvePapelVisibilidade({
+      role: authz.org.role,
+      isPlatformAdmin: authz.user.is_platform_admin,
+      support: Boolean(authz.user.support),
+    });
+    return ok(sanitizarOrcamentoPorPapel({ record }, visRole), { requestId });
   } catch (err) {
     return handleMgRepoError(err, requestId, "Erro ao atualizar pagamento da Ordem de Serviço.");
   }
@@ -134,7 +152,12 @@ export async function DELETE(req: NextRequest, ctx: RouteCtx): Promise<Response>
       parsedPag.data,
       requestId,
     );
-    return ok({ record }, { requestId });
+    const visRole = resolvePapelVisibilidade({
+      role: authz.org.role,
+      isPlatformAdmin: authz.user.is_platform_admin,
+      support: Boolean(authz.user.support),
+    });
+    return ok(sanitizarOrcamentoPorPapel({ record }, visRole), { requestId });
   } catch (err) {
     return handleMgRepoError(err, requestId, "Erro ao remover pagamento da Ordem de Serviço.");
   }

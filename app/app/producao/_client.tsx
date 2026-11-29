@@ -32,11 +32,19 @@ import type {
   OsStatusArte,
 } from "@/lib/metrikgraf/validators/ordensServico";
 
+interface TaxasPagamentoPublicas {
+  taxa_pix_pct: number;
+  taxa_dinheiro_pct: number;
+  taxa_debito_pct: number;
+  taxas_credito_parcelas_json: Record<number, number>;
+}
+
 interface OrdensBootstrapData {
   ordens: OrdemServicoRecord[];
   orcamentosParaConverter?: OrcamentoRecord[];
   tenantEmpresa?: TenantEmpresaInfo;
   configFinanceira?: ConfigFinanceiraCompleta;
+  taxasPagamento?: TaxasPagamentoPublicas;
   clientes?: ClienteRecord[];
   tiposOrcamento?: ProdutoTemplateRecord[];
   machines?: MachineRecord[];
@@ -119,7 +127,18 @@ export function ProducaoOsClient({
         setOrcamentosParaConverter(res.orcamentosParaConverter);
       }
       if (res.tenantEmpresa) setTenantEmpresa(res.tenantEmpresa);
-      if (res.configFinanceira) setConfigFinanceira(res.configFinanceira);
+      if (res.configFinanceira || res.taxasPagamento) {
+        setConfigFinanceira({
+          ...DEFAULT_CONFIG_FINANCEIRA_COMPLETA,
+          ...(res.configFinanceira ?? {}),
+          ...(res.taxasPagamento ?? {}),
+          taxas_credito_parcelas_json: {
+            ...DEFAULT_CONFIG_FINANCEIRA_COMPLETA.taxas_credito_parcelas_json,
+            ...(res.configFinanceira?.taxas_credito_parcelas_json ?? {}),
+            ...(res.taxasPagamento?.taxas_credito_parcelas_json ?? {}),
+          },
+        });
+      }
       if (Array.isArray(res.clientes)) setClientes(res.clientes);
       if (Array.isArray(res.tiposOrcamento)) setTiposOrcamento(res.tiposOrcamento);
       if (Array.isArray(res.machines)) setMachines(res.machines);
@@ -247,13 +266,14 @@ export function ProducaoOsClient({
   const handleCreateOs = async (
     payload: OrdemServicoCreatePayload,
     sourceOrcamentoId?: string,
-    opts?: { marcarSinalPago?: boolean; modalidadeEntrega?: string },
+    opts?: { itemIndex?: number; marcarSinalPago?: boolean; modalidadeEntrega?: string },
   ): Promise<boolean> => {
     setSaving(true);
     try {
       const body = sourceOrcamentoId
         ? {
             orcamentoId: sourceOrcamentoId,
+            itemIndex: opts?.itemIndex ?? 0,
             marcarSinalPago: opts?.marcarSinalPago ?? false,
             modalidadeEntrega: opts?.modalidadeEntrega ?? payload.modalidadeEntrega,
             localEntrega: payload.localEntrega,

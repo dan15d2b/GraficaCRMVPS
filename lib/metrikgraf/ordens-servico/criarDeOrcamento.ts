@@ -4,8 +4,11 @@ import type { Actor, HandlerCtx } from "@/lib/api/handlers/types";
 import { audit } from "@/lib/audit";
 import type { Idioma } from "@/lib/i18n/idiomas";
 import { logger } from "@/lib/logger";
-import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
+import { listarCatalogoCalculoOrg, RepoError } from "@/lib/metrikgraf/cadastros/repo";
 import { encontrarEtapaDoFunilPorTipo } from "@/lib/metrikgraf/integracao/travasFunil";
+import { mapOrcamentoRow } from "@/lib/metrikgraf/orcamentos/repo";
+import { buildOrdemServicoFromOrcamento } from "@/lib/metrikgraf/ordens-servico/defaults";
+import { obterConfigFinanceiraOrg } from "@/lib/metrikgraf/rkw/repo";
 import type { OsEtapaKanban } from "@/lib/metrikgraf/validators/ordensServico";
 import { moveLeadHandler } from "@/app/api/v1/leads/_handler";
 
@@ -14,6 +17,7 @@ export interface CriarOsDeOrcamentoOpcoes {
   requestId?: string;
   idioma?: Idioma;
   naoMoverLead?: boolean;
+  itemIndex?: number;
   etapaKanbanInicial?: OsEtapaKanban;
   modalidadeEntrega?: string;
   localEntrega?: string | null;
@@ -309,19 +313,101 @@ export async function criarOsDeOrcamento(
     rawPlanosDb = Array.isArray(planosData) ? (planosData as Array<Record<string, unknown>>) : [];
   }
 
-  const firstItem = rawItems[0];
-  const firstDados = parseJsonObj(firstItem?.dados_json ?? firstItem);
+  const [catalog, configFinanceira] = await Promise.all([
+    listarCatalogoCalculoOrg(supabase, orgId),
+    obterConfigFinanceiraOrg(supabase, orgId),
+  ]);
+
+  const mappedOrc = mapOrcamentoRow(orcRow, configFinanceira.margem_minima_alerta_pct);
+  const itemIdx =
+    mappedOrc.itens.length > 0
+      ? Math.min(Math.max(0, Math.trunc(opcoes.itemIndex ?? 0)), mappedOrc.itens.length - 1)
+      : 0;
+
+  let builtFromEngine: ReturnType<typeof buildOrdemServicoFromOrcamento> | null = null;
+  if (mappedOrc.itens.length > 0) {
+    const dbItemForIdx = dbItensRows[itemIdx];
+    const dbItemIdForIdx =
+      dbItemForIdx && typeof dbItemForIdx.id === "string" ? dbItemForIdx.id : null;
+    const matchingPlanRows = dbItemIdForIdx
+      ? rawPlanosDb.filter((p) => String(p.orcamento_item_id ?? "") === dbItemIdForIdx)
+      : [];
+
+    const hydratedItens = mappedOrc.itens.map((it, idx) => {
+      if (idx !== itemIdx) return it;
+      return {
+        ...it,
+        planos: it.planos.map((pl, pIdx) => {
+          const dbPlan = matchingPlanRows[pIdx];
+          let nextSubCode = pl.substratoCodigo;
+          if (!nextSubCode && dbPlan && typeof dbPlan.substrato_id === "string") {
+            const subMatch = catalog.substrates.find((s) => s.id === dbPlan.substrato_id);
+            nextSubCode = subMatch?.preset_origem_codigo || subMatch?.id || null;
+          }
+          if (!nextSubCode && pl.substratoNome) {
+            const nameLower = pl.substratoNome.trim().toLowerCase();
+            const subByName = catalog.substrates.find(
+              (s) => s.nome.trim().toLowerCase() === nameLower,
+            );
+            nextSubCode = subByName?.preset_origem_codigo || subByName?.id || null;
+          }
+
+          let nextMaqCode = pl.maquinaCodigo;
+          if (!nextMaqCode && dbPlan && typeof dbPlan.maquina_id === "string") {
+            const maqMatch = catalog.machines.find((m) => m.id === dbPlan.maquina_id);
+            nextMaqCode = maqMatch?.preset_origem_codigo || maqMatch?.id || null;
+          }
+          if (!nextMaqCode && pl.maquinaNome) {
+            const nameLower = pl.maquinaNome.trim().toLowerCase();
+            const maqByName = catalog.machines.find(
+              (m) => m.nome.trim().toLowerCase() === nameLower,
+            );
+            nextMaqCode = maqByName?.preset_origem_codigo || maqByName?.id || null;
+          }
+
+          return {
+            ...pl,
+            substratoCodigo: nextSubCode,
+            maquinaCodigo: nextMaqCode,
+          };
+        }),
+      };
+    });
+
+    builtFromEngine = buildOrdemServicoFromOrcamento({
+      orcamento: { ...mappedOrc, itens: hydratedItens },
+      itemIndex: itemIdx,
+      catalog,
+      configFinanceira,
+      nextSeq: 1,
+      etapaInicial: opcoes.etapaKanbanInicial,
+      modalidadeEntrega: opcoes.modalidadeEntrega,
+    });
+  }
+
+  const selectedRawItem = rawItems[itemIdx] ?? rawItems[0];
+  const selectedRawDados = parseJsonObj(selectedRawItem?.dados_json ?? selectedRawItem);
   const tituloServico =
+    builtFromEngine?.tituloServico ||
     String(
-      firstItem?.titulo_servico ??
-        firstDados.tituloServico ??
+      selectedRawItem?.titulo_servico ??
+        selectedRawDados.tituloServico ??
         (orcRow.codigo_exibicao ? `Ordem ${String(orcRow.codigo_exibicao)}` : "Produção Gráfica"),
-    ).trim() || "Produção Gráfica";
-  const tipoOrcamentoNome = String(
-    firstDados.tipoOrcamentoNome ?? firstItem?.tipo_orcamento_nome ?? "Produção Gráfica",
-  );
-  const quantidade = Math.max(1, Number(firstItem?.quantidade ?? firstDados.quantidade ?? 1));
-  const unidadeComercial = String(firstItem?.unidade_comercial ?? firstDados.unidadeComercial ?? "Un");
+    ).trim() ||
+    "Produção Gráfica";
+  const tipoOrcamentoNome =
+    String(
+      selectedRawDados.tipoOrcamentoNome ??
+        selectedRawItem?.tipo_orcamento_nome ??
+        builtFromEngine?.tipoOrcamentoNome ??
+        "Produção Gráfica",
+    ) || "Produção Gráfica";
+  const quantidade =
+    builtFromEngine?.quantidade ??
+    Math.max(1, Number(selectedRawItem?.quantidade ?? selectedRawDados.quantidade ?? 1));
+  const unidadeComercial =
+    builtFromEngine?.unidadeComercial ??
+    String(selectedRawItem?.unidade_comercial ?? selectedRawDados.unidadeComercial ?? "Un");
 
   const prazoDias = Math.max(
     1,
@@ -353,24 +439,51 @@ export async function criarOsDeOrcamento(
   };
 
   const formaPagamento = String(orcRow.forma_pagamento ?? payloadJson.formaPagamento ?? "Pix");
-  const condicaoPagamento = inferCondicaoPagamento(payloadJson, formaPagamento);
-  const valorTotal = Math.max(0, Number(orcRow.valor_total ?? 0));
+  const condicaoPagamento =
+    builtFromEngine?.condicaoPagamento ?? inferCondicaoPagamento(payloadJson, formaPagamento);
+  const rawOrcValorTotal = Math.max(0, Number(orcRow.valor_total ?? 0));
+  const valorTotal =
+    mappedOrc.itens.length === 1 && rawOrcValorTotal > 0
+      ? rawOrcValorTotal
+      : builtFromEngine && builtFromEngine.valorTotal > 0
+        ? builtFromEngine.valorTotal
+        : rawOrcValorTotal;
   const entradaPct = Math.max(0, Math.min(100, Number(payloadJson.entradaPct ?? 50)));
   const valorEntradaPrevisto =
-    condicaoPagamento === "sinal_50_50"
-      ? Math.round(valorTotal * 50) / 100
-      : condicaoPagamento === "entrada_personalizada"
-        ? Math.round(valorTotal * entradaPct) / 100
-        : condicaoPagamento === "a_vista"
-          ? valorTotal
-          : 0;
+    mappedOrc.itens.length > 1 && builtFromEngine
+      ? builtFromEngine.valorEntradaPrevisto
+      : condicaoPagamento === "sinal_50_50"
+        ? Math.round(valorTotal * 50) / 100
+        : condicaoPagamento === "entrada_personalizada"
+          ? Math.round(valorTotal * entradaPct) / 100
+          : condicaoPagamento === "a_vista"
+            ? valorTotal
+            : 0;
 
-  const snapshotProducaoJson = buildSnapshotProducao(rawItems, rawPlanosDb);
-  const checklistJson = [
-    { id: "chk-arte", texto: "Conferir arquivo e fechamento de arte", concluido: false },
-    { id: "chk-substrato", texto: "Separar substrato/material no estoque", concluido: false },
-    { id: "chk-acabamento", texto: "Validar acabamentos e conferência final", concluido: false },
-  ];
+  const snapshotProducaoJson =
+    builtFromEngine?.snapshotProducao ?? buildSnapshotProducao(rawItems, rawPlanosDb);
+  const checklistJson =
+    builtFromEngine?.checklist ?? [
+      { id: "chk-arte", texto: "Conferir arquivo e fechamento de arte", concluido: false },
+      { id: "chk-substrato", texto: "Separar substrato/material no estoque", concluido: false },
+      { id: "chk-acabamento", texto: "Validar acabamentos e conferência final", concluido: false },
+    ];
+  const prazoEntregaIso =
+    builtFromEngine?.prazoEntrega ?? addBusinessDaysIso(new Date(), prazoDias);
+  const resolvedOrcItemId =
+    selectedRawItem && typeof selectedRawItem.id === "string"
+      ? selectedRawItem.id
+      : (builtFromEngine?.orcamentoItemId ?? null);
+  const resolvedModalidadeEntrega =
+    opcoes.modalidadeEntrega ?? builtFromEngine?.modalidadeEntrega ?? "Retirada no Balcão";
+  const resolvedLocalEntrega =
+    opcoes.localEntrega !== undefined
+      ? opcoes.localEntrega
+      : (builtFromEngine?.localEntrega ?? null);
+  const resolvedBloquearSemSinal =
+    opcoes.bloquearProducaoSemSinal !== undefined
+      ? Boolean(opcoes.bloquearProducaoSemSinal)
+      : Boolean(builtFromEngine?.bloquearProducaoSemSinal ?? false);
 
   const year = new Date().getUTCFullYear();
   const orcCodigo = typeof orcRow.codigo_exibicao === "string" ? orcRow.codigo_exibicao : null;
@@ -408,7 +521,7 @@ export async function criarOsDeOrcamento(
         codigo_exibicao: numeroOs,
         orcamento_id: orcamentoId,
         orcamento_codigo: orcCodigo,
-        orcamento_item_id: firstItem && typeof firstItem.id === "string" ? firstItem.id : null,
+        orcamento_item_id: resolvedOrcItemId,
         lead_id: leadId,
         contact_id: contactId,
         cliente_snapshot_json: clienteSnapshotJson,
@@ -417,12 +530,12 @@ export async function criarOsDeOrcamento(
         tipo_orcamento_nome: tipoOrcamentoNome,
         quantidade,
         unidade_comercial: unidadeComercial,
-        prazo_entrega: addBusinessDaysIso(new Date(), prazoDias),
-        modalidade_entrega: opcoes.modalidadeEntrega ?? "Retirada no Balcão",
-        local_entrega: opcoes.localEntrega ?? null,
+        prazo_entrega: prazoEntregaIso,
+        modalidade_entrega: resolvedModalidadeEntrega,
+        local_entrega: resolvedLocalEntrega,
         etapa_kanban: opcoes.etapaKanbanInicial ?? "aguardando_arte",
         status_arte: "pendente",
-        bloquear_producao_sem_sinal: Boolean(opcoes.bloquearProducaoSemSinal ?? false),
+        bloquear_producao_sem_sinal: resolvedBloquearSemSinal,
         alerta_negocio_perdido: false,
         condicao_pagamento: condicaoPagamento,
         condicao_pagamento_texto: String(

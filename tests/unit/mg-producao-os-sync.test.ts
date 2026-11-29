@@ -65,11 +65,14 @@ vi.mock("@/lib/api/client", () => ({
 import { executarBaixaEstoqueOs } from "@/lib/metrikgraf/estoque/baixaOs";
 import {
   atualizarOsOrg,
+  criarOsDeOrcamento,
   listarOrdensServicoOrg,
   moverColunaOs,
   registrarPagamentoOsOrg,
+  removerPagamentoOsOrg,
 } from "@/lib/metrikgraf/ordens-servico/repo";
 import type { OrdemServicoRecord } from "@/lib/metrikgraf/ordens-servico/defaults";
+import { RegistrarPagamentoModal } from "@/components/metrikgraf/ordens-servico/OsCreateAndPaymentModals";
 import { OsPdfA4Modal } from "@/components/metrikgraf/ordens-servico/OsPdfA4Modal";
 import { OsWorkspaceView } from "@/components/metrikgraf/ordens-servico/OsWorkspaceView";
 import { ProducaoOsClient } from "@/app/app/producao/_client";
@@ -81,6 +84,7 @@ import {
   PATCH as patchOrdemRoute,
 } from "@/app/api/v1/mg/ordens-servico/[id]/route";
 import {
+  DELETE as deletePagamentoRoute,
   POST as postPagamentoRoute,
 } from "@/app/api/v1/mg/ordens-servico/[id]/pagamentos/route";
 
@@ -968,5 +972,377 @@ describe("Task 6 — Produção Unificada, Imposição A4, Baixa Idempotente e S
       }),
     );
     expect(crossTenantRes.status).toBe(404);
+  });
+
+  it("7. [Fix 1] removerPagamentoOsOrg valida vínculo (os_id, pagamentoId) antes de cancelar mg_financeiro_lancamentos", async () => {
+    const OS_B_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const db = criarBancoEmMemoria();
+    db.tables.mg_ordens_servico!.push({
+      ...db.tables.mg_ordens_servico![0]!,
+      id: OS_B_ID,
+      numero_sequencial: 1083,
+      codigo_exibicao: "OS-1083",
+    });
+
+    const pagB = await registrarPagamentoOsOrg(db as never, ORG_ID, USER_ID, OS_B_ID, {
+      descricao: "Sinal O.S. B",
+      formaPagamento: "Pix",
+      parcelas: 1,
+      valorBruto: 400,
+      taxaPct: 0,
+      taxaRepassada: false,
+      status: "pago",
+    });
+
+    // Tentar remover pagamento da O.S. B usando a URL/osId da O.S. A deve retornar 404 SEM cancelar o financeiro da O.S. B
+    await expect(
+      removerPagamentoOsOrg(db as never, ORG_ID, USER_ID, OS_ID, pagB.pagamentoId),
+    ).rejects.toMatchObject({ status: 404, code: "not_found" });
+
+    hoisted.createClient.mockResolvedValue(db);
+    const delMismatchRes = await deletePagamentoRoute(
+      new NextRequest(
+        `http://localhost/api/v1/mg/ordens-servico/${OS_ID}/pagamentos?pagamentoId=${pagB.pagamentoId}`,
+        { method: "DELETE" },
+      ),
+      { params: Promise.resolve({ id: OS_ID }) },
+    );
+    expect(delMismatchRes.status).toBe(404);
+    expect(db.tables.mg_os_pagamentos).toHaveLength(1);
+    expect(db.tables.mg_financeiro_lancamentos?.[0]?.status).toBe("pago");
+
+    // Remover pelo osId correto (O.S. B) remove pagamento e cancela somente o lançamento correspondente
+    const afterRemove = await removerPagamentoOsOrg(db as never, ORG_ID, USER_ID, OS_B_ID, pagB.pagamentoId);
+    expect(afterRemove.pagamentos).toHaveLength(0);
+    expect(db.tables.mg_os_pagamentos).toHaveLength(0);
+    expect(db.tables.mg_financeiro_lancamentos?.[0]?.status).toBe("cancelado");
+  });
+
+  it("8. [Fix 2] GET /api/v1/mg/ordens-servico para agent oculta custoMaterialMetalon (Regra 4a) e preserva taxasPagamento para o caixa", async () => {
+    const db = criarBancoEmMemoria({
+      mg_config_financeira: [
+        {
+          organization_id: ORG_ID,
+          margem_lucro_padrao_pct: 42,
+          margem_minima_alerta_pct: 25,
+          impostos_padrao_pct: 16,
+          taxa_pix_pct: 0.79,
+          taxa_dinheiro_pct: 0,
+          taxa_debito_pct: 1.99,
+          taxas_credito_parcelas_json: { "1": 3.79, "3": 6.45 },
+          alerta_vencimento_dias: 3,
+        },
+      ],
+    });
+    hoisted.createClient.mockResolvedValue(db);
+    hoisted.requireRole.mockResolvedValue({
+      ok: true,
+      user: { id: USER_ID, email: "agent@grafica.com", full_name: "Atendente", idioma: "pt-BR", is_platform_admin: false, support: false },
+      org: { orgId: ORG_ID, role: "agent" },
+    });
+
+    const res = await getOrdensRoute(new NextRequest("http://localhost/api/v1/mg/ordens-servico"));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      data: {
+        ordens: Array<{
+          snapshotProducao: { planos: Array<{ estruturaMetalon?: Record<string, unknown> | null }> };
+        }>;
+        configFinanceira: Record<string, unknown>;
+        taxasPagamento: {
+          taxa_pix_pct: number;
+          taxa_dinheiro_pct: number;
+          taxa_debito_pct: number;
+          taxas_credito_parcelas_json: Record<number, number>;
+        };
+      };
+    };
+
+    const metalon = body.data.ordens[0]?.snapshotProducao.planos[0]?.estruturaMetalon;
+    expect(metalon).toBeTruthy();
+    expect(metalon).not.toHaveProperty("custoMaterialMetalon");
+    expect(body.data.configFinanceira).not.toHaveProperty("margem_lucro_padrao_pct");
+    expect(body.data.taxasPagamento).toMatchObject({
+      taxa_pix_pct: 0.79,
+      taxa_debito_pct: 1.99,
+    });
+    expect(body.data.taxasPagamento.taxas_credito_parcelas_json[3]).toBe(6.45);
+
+    // ProducaoOsClient repassa taxasPagamento recebidas ao RegistrarPagamentoModal mesmo para papel agent
+    hoisted.apiClientGet.mockResolvedValueOnce({ data: body.data });
+    const osSample = buildSampleOs();
+    render(
+      React.createElement(RegistrarPagamentoModal, {
+        open: true,
+        onClose: vi.fn(),
+        os: osSample,
+        configFinanceira: {
+          margem_lucro_padrao_pct: 0,
+          margem_minima_alerta_pct: 0,
+          impostos_padrao_pct: 0,
+          ...body.data.taxasPagamento,
+        },
+        onSubmit: vi.fn(),
+      }),
+    );
+
+    expect(screen.getByText(/0,79%/i)).toBeTruthy();
+  });
+
+  it("9. [Fix 3] criarOsDeOrcamento + POST /api/v1/mg/ordens-servico calcula telemetria real (folhas, corte, dimensões, Metalon) e respeita itemIndex", async () => {
+    const ACM_SUB_ID = "77777777-7777-4777-8777-777777777702";
+    const CNC_MAQ_ID = "77777777-7777-4777-8777-777777777703";
+    const DIG_MAQ_ID = "77777777-7777-4777-8777-777777777704";
+
+    const db = criarBancoEmMemoria({
+      mg_maquinas: [
+        {
+          id: DIG_MAQ_ID,
+          organization_id: ORG_ID,
+          preset_origem_codigo: "MAQ-DIG-VERSANT180",
+          nome: "Xerox Versant 180",
+          categoria: "digital_folha",
+          tipo_alimentacao: "folha_plana",
+          formato_max_w_mm: 330,
+          formato_max_h_mm: 488,
+          formato_min_w_mm: 100,
+          formato_min_h_mm: 148,
+          pinca_mm: 4,
+          contrapinca_mm: 4,
+          margem_lateral_mm: 4,
+          kerf_mm: 0,
+          cores_suportadas_json: ["4x4", "4x0"],
+          modos_impressao_json: ["duplex_auto"],
+          tempo_acerto_min: 5,
+          perda_acerto_fixa: 3,
+          perda_variavel_pct: 1,
+          velocidade_nominal: 2200,
+          unidade_velocidade: "fls/h",
+          fator_eficiencia: 0.85,
+          custo_hora_rkw_efetivo: 84.5,
+          custo_insumo_json: { tipo: "clique_digital", pb: 0.06, cor_media: 0.28 },
+          parametros_especificos_json: {},
+          ativo: true,
+        },
+        {
+          id: CNC_MAQ_ID,
+          organization_id: ORG_ID,
+          preset_origem_codigo: "MAQ-CNC-ROUTER1325",
+          nome: "Router CNC 1325",
+          categoria: "router_cnc",
+          tipo_alimentacao: "mesa_rigida",
+          formato_max_w_mm: 1300,
+          formato_max_h_mm: 2500,
+          formato_min_w_mm: 100,
+          formato_min_h_mm: 100,
+          pinca_mm: 0,
+          contrapinca_mm: 0,
+          margem_lateral_mm: 15,
+          kerf_mm: 6,
+          cores_suportadas_json: ["sem_impressao"],
+          modos_impressao_json: [],
+          tempo_acerto_min: 15,
+          perda_acerto_fixa: 0,
+          perda_variavel_pct: 2,
+          velocidade_nominal: 15,
+          unidade_velocidade: "m2/h",
+          fator_eficiencia: 0.85,
+          custo_hora_rkw_efetivo: 110,
+          custo_insumo_json: {},
+          parametros_especificos_json: {},
+          ativo: true,
+        },
+      ],
+      mg_substratos: [
+        {
+          id: SUBSTRATO_ID,
+          organization_id: ORG_ID,
+          preset_origem_codigo: "SUB-PAP-COUCHE170-6696",
+          nome: "Papel Couché 170g (66x96)",
+          categoria: "papeis",
+          origem: "Nacional",
+          formato_tipo: "folha",
+          largura_mm: 660,
+          altura_mm: 960,
+          gramatura_g: 170,
+          espessura_mm: 0.15,
+          peso_kg: 0,
+          sentido_fibra: "livre",
+          unidade_compra: "folha",
+          unidade_consumo: "folha",
+          fator_conversao: 1,
+          custo_unitario: 1.4,
+          perda_tecnica_pct: 2,
+          estoque_atual: 500,
+          estoque_minimo: 20,
+          aceita_retalho_util: true,
+          retalho_min_w_mm: 150,
+          retalho_min_h_mm: 210,
+          regras_calculo_json: {},
+          ativo: true,
+        },
+        {
+          id: ACM_SUB_ID,
+          organization_id: ORG_ID,
+          preset_origem_codigo: "SUB-CHP-ACM3-500122",
+          nome: "Chapa ACM 3mm (5,00 x 1,22 m)",
+          categoria: "fachadas_metalon",
+          origem: "Nacional",
+          formato_tipo: "chapa",
+          largura_mm: 1220,
+          altura_mm: 5000,
+          gramatura_g: 0,
+          espessura_mm: 3,
+          peso_kg: 18.5,
+          sentido_fibra: "livre",
+          unidade_compra: "chapa",
+          unidade_consumo: "chapa",
+          fator_conversao: 1,
+          custo_unitario: 480,
+          perda_tecnica_pct: 3,
+          estoque_atual: 10,
+          estoque_minimo: 2,
+          aceita_retalho_util: true,
+          retalho_min_w_mm: 300,
+          retalho_min_h_mm: 300,
+          regras_calculo_json: { permite_bandeja_acm: true },
+          ativo: true,
+        },
+      ],
+      mg_orcamentos: [
+        {
+          id: ORC_ID,
+          organization_id: ORG_ID,
+          numero_sequencial: 1005,
+          revisao: 1,
+          codigo_exibicao: "001005.01",
+          contact_id: CONTACT_ID,
+          lead_id: LEAD_ID,
+          cliente_nome: "Cliente Real Ltda",
+          cliente_telefone: "(61) 99999-0000",
+          cliente_snapshot_json: {
+            clienteId: CONTACT_ID,
+            tipoPessoa: "PJ",
+            grupoCliente: "empresa",
+            nomeRazao: "Cliente Real Ltda",
+            telefoneSolicitante: "(61) 99999-0000",
+          },
+          vendedor_nome: "Daniel Brito",
+          status: "aprovado",
+          forma_pagamento: "Pix",
+          condicao_pagamento_texto: "PIX 50/50",
+          valor_total: 4200,
+          payload_json: {
+            condicaoPagamento: "sinal_50_50",
+            entradaPct: 50,
+            formaPagamento: "Pix",
+            itens: [
+              {
+                id: "itm-folder",
+                tituloServico: "Folder A4 1000un",
+                quantidade: 1000,
+                unidadeComercial: "Un",
+                prazoDiasUteis: 3,
+                sangriaMm: 3,
+                planos: [
+                  {
+                    id: "pln-folder",
+                    nome: "Miolo",
+                    substratoCodigo: "SUB-PAP-COUCHE170-6696",
+                    substratoNome: "Papel Couché 170g (66x96)",
+                    maquinaCodigo: "MAQ-DIG-VERSANT180",
+                    maquinaNome: "Xerox Versant 180",
+                    larguraCm: 21,
+                    alturaCm: 29.7,
+                    paginasOuVias: 1,
+                    cores: "4x4",
+                  },
+                ],
+                acabamentos: [],
+                insumosAvulsos: [],
+              },
+              {
+                id: "itm-fachada",
+                tituloServico: "Fachada ACM + Metalon",
+                quantidade: 1,
+                unidadeComercial: "Un",
+                prazoDiasUteis: 7,
+                sangriaMm: 40,
+                planos: [
+                  {
+                    id: "pln-fachada",
+                    nome: "Bandeja ACM + Estrutura",
+                    substratoCodigo: "SUB-CHP-ACM3-500122",
+                    substratoNome: "Chapa ACM 3mm (5,00 x 1,22 m)",
+                    maquinaCodigo: "MAQ-CNC-ROUTER1325",
+                    maquinaNome: "Router CNC 1325",
+                    larguraCm: 400,
+                    alturaCm: 120,
+                    paginasOuVias: 1,
+                    cores: "sem_impressao",
+                    metalonConfig: {
+                      enabled: true,
+                      perfilLarguraMm: 20,
+                      perfilAlturaMm: 20,
+                      profundidadeCm: 0,
+                      espacamentoVerticalMaxCm: 100,
+                      montantesOverride: null,
+                      custoPorBarra: 54,
+                      pesoPorMetroKg: 1.03,
+                      recuoPerimetralCm: 0,
+                    },
+                  },
+                ],
+                acabamentos: [],
+                insumosAvulsos: [],
+              },
+            ],
+          },
+          ativo: true,
+        },
+      ],
+      mg_ordens_servico: [],
+    });
+
+    // 1. Conversão do itemIndex=1 (Fachada ACM + Metalon) via POST route
+    hoisted.createClient.mockResolvedValue(db);
+    const postFachadaRes = await postOrdensRoute(
+      new NextRequest("http://localhost/api/v1/mg/ordens-servico", {
+        method: "POST",
+        body: JSON.stringify({
+          orcamentoId: ORC_ID,
+          itemIndex: 1,
+        }),
+      }),
+    );
+    expect(postFachadaRes.status).toBe(201);
+    const postFachadaJson = (await postFachadaRes.json()) as {
+      data: { record: OrdemServicoRecord; created: boolean };
+    };
+    const osFachada = postFachadaJson.data.record;
+    expect(osFachada.tituloServico).toBe("Fachada ACM + Metalon");
+    expect(osFachada.orcamentoItemId).toBe("itm-fachada");
+    const planoFachada = osFachada.snapshotProducao.planos[0]!;
+    expect(planoFachada.substratoTipo).toBe("chapa");
+    expect(planoFachada.substratoLarguraCm).toBe(122);
+    expect(planoFachada.substratoAlturaCm).toBe(500);
+    expect(planoFachada.folhasInteirasEstoque).toBeGreaterThan(0);
+    expect(planoFachada.estruturaMetalon).not.toBeNull();
+    expect(planoFachada.estruturaMetalon!.totalBarrasEstoque).toBeGreaterThanOrEqual(2);
+    expect(osFachada.snapshotProducao.roteiro.some((r) => r.etapa.includes("Serralheria"))).toBe(true);
+
+    // 2. Conversão direta do itemIndex=0 (Folder A4) verifica folhas/corte reais (não 0 / 1 stub)
+    db.tables.mg_ordens_servico = [];
+    const folderRes = await criarOsDeOrcamento(db as never, ORG_ID, USER_ID, ORC_ID, {
+      itemIndex: 0,
+    });
+    const folderRow = db.tables.mg_ordens_servico.find((r) => r.id === folderRes.osId)!;
+    const folderSnap = folderRow.snapshot_producao_json as OrdemServicoRecord["snapshotProducao"];
+    const planoFolder = folderSnap.planos[0]!;
+    expect(folderRow.titulo_servico).toBe("Folder A4 1000un");
+    expect(planoFolder.folhasInteirasEstoque).toBeGreaterThan(10);
+    expect(planoFolder.folhasBrutasMaquina).toBeGreaterThan(100);
+    expect(planoFolder.cutParts).toBeGreaterThanOrEqual(4);
+    expect(planoFolder.effectiveUp).toBeGreaterThanOrEqual(2);
   });
 });

@@ -1217,6 +1217,7 @@ export async function atualizarStatusPagamentoOsOrg(
       updated_at: nowIso,
     })
     .eq("organization_id", orgId)
+    .eq("os_id", osId)
     .eq("os_pagamento_id", pagamentoId);
 
   if (finErr) throwOsPgError(finErr, "sincronizar lançamento financeiro da O.S.");
@@ -1251,10 +1252,24 @@ export async function removerPagamentoOsOrg(
     throw new RepoError("validation_failed", "Identificador de O.S. ou pagamento inválido.", 422);
   }
 
+  const { data: existingPag, error: checkErr } = await supabase
+    .from("mg_os_pagamentos")
+    .select("id")
+    .eq("organization_id", orgId)
+    .eq("os_id", osId)
+    .eq("id", pagamentoId)
+    .maybeSingle();
+
+  if (checkErr) throwOsPgError(checkErr, "verificar pagamento da Ordem de Serviço");
+  if (!existingPag) {
+    throw new RepoError("not_found", "Lançamento de pagamento não encontrado.", 404);
+  }
+
   const { error: cancelFinErr } = await supabase
     .from("mg_financeiro_lancamentos")
     .update({ status: "cancelado", updated_at: new Date().toISOString() })
     .eq("organization_id", orgId)
+    .eq("os_id", osId)
     .eq("os_pagamento_id", pagamentoId);
 
   if (cancelFinErr) {

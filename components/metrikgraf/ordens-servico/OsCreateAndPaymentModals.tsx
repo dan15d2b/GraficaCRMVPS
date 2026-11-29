@@ -427,7 +427,7 @@ export function NovaOsModal({
   onCreateOs: (
     payload: OrdemServicoCreatePayload,
     sourceOrcamentoId?: string,
-    opts?: { marcarSinalPago?: boolean; modalidadeEntrega?: string },
+    opts?: { itemIndex?: number; marcarSinalPago?: boolean; modalidadeEntrega?: string },
   ) => Promise<boolean | void> | boolean | void;
 }) {
   const t = useT();
@@ -503,6 +503,7 @@ export function NovaOsModal({
         marcarOrcamentoConvertido: true,
       };
       const okRes = await onCreateOs(payload, activeOrc.id, {
+        itemIndex: selectedItemIdx,
         marcarSinalPago,
         modalidadeEntrega,
       });

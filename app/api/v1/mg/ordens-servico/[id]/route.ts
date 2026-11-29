@@ -6,6 +6,10 @@ import { requireRole } from "@/lib/auth/require-role";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 import { handleMgRepoError } from "@/lib/metrikgraf/apiHelpers";
 import {
+  resolvePapelVisibilidade,
+  sanitizarOrcamentoPorPapel,
+} from "@/lib/metrikgraf/orcamentos/visibilidade";
+import {
   atualizarOsComResultadoOrg,
   inativarOsOrg,
   loadSingleOrdemServicoOrg,
@@ -38,7 +42,12 @@ export async function GET(_req: NextRequest, ctx: RouteCtx): Promise<Response> {
     if (!record) {
       return fail("not_found", "Ordem de Serviço não encontrada.", 404, { requestId });
     }
-    return ok({ record }, { requestId });
+    const visRole = resolvePapelVisibilidade({
+      role: authz.org.role,
+      isPlatformAdmin: authz.user.is_platform_admin,
+      support: Boolean(authz.user.support),
+    });
+    return ok(sanitizarOrcamentoPorPapel({ record }, visRole), { requestId });
   } catch (err) {
     return handleMgRepoError(err, requestId, "Erro ao consultar Ordem de Serviço.");
   }
@@ -84,16 +93,25 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
       },
     );
 
+    const visRole = resolvePapelVisibilidade({
+      role: authz.org.role,
+      isPlatformAdmin: authz.user.is_platform_admin,
+      support: Boolean(authz.user.support),
+    });
+
     return ok(
-      {
-        record: result.os,
-        baixaExecutada: result.baixaExecutada,
-        estoqueBaixadoEm: result.estoqueBaixadoEm,
-        avisosEstoque: result.avisosEstoque,
-        leadSincronizado: result.leadSincronizado,
-        leadStageId: result.leadStageId,
-        leadSyncWarning: result.leadSyncWarning,
-      },
+      sanitizarOrcamentoPorPapel(
+        {
+          record: result.os,
+          baixaExecutada: result.baixaExecutada,
+          estoqueBaixadoEm: result.estoqueBaixadoEm,
+          avisosEstoque: result.avisosEstoque,
+          leadSincronizado: result.leadSincronizado,
+          leadStageId: result.leadStageId,
+          leadSyncWarning: result.leadSyncWarning,
+        },
+        visRole,
+      ),
       { requestId },
     );
   } catch (err) {
