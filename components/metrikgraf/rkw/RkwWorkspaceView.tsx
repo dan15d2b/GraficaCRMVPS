@@ -1,0 +1,1182 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowUpRight,
+  Calculator,
+  Database,
+  Download,
+  History,
+  Layers,
+  Percent,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Sliders,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  NumericField,
+  PercentField,
+} from "@/components/metrikgraf/cadastros/CadastrosShared";
+import {
+  CentroCustoModal,
+  DespesaModal,
+  FormulaMemoriaModal,
+  HistoricoVersoesModal,
+  MaquinaRkwModal,
+} from "@/components/metrikgraf/rkw/RkwModals";
+import { CountUp, PillNav, SpotlightCard } from "@/components/metrikgraf/ui/MotionPrimitives";
+import { useT } from "@/hooks/i18n/useT";
+import { formatBRL, formatNumberBR } from "@/lib/metrikgraf/format";
+import { DEFAULT_CONFIG_FINANCEIRA_COMPLETA } from "@/lib/metrikgraf/orcamentos/defaults";
+import {
+  computeRkwState,
+  type RkwCentroRecord,
+  type RkwDespesaRecord,
+  type RkwMaquinaRecord,
+  type RkwVersaoRecord,
+} from "@/lib/metrikgraf/rkw/defaults";
+import {
+  CentroCustoRkwSchema,
+  CRITERIOS_RATEIO_RKW,
+  DespesaMensalRkwSchema,
+  MaquinaRkwVinculoSchema,
+} from "@/lib/metrikgraf/validators/rkw";
+
+interface ConfigFinanceiraState {
+  margem_lucro_padrao_pct: number;
+  margem_minima_alerta_pct: number;
+  impostos_padrao_pct: number;
+  taxa_pix_pct: number;
+  taxa_dinheiro_pct: number;
+  taxa_debito_pct: number;
+  alerta_vencimento_dias: number;
+}
+
+interface RkwApiResponse {
+  ok: boolean;
+  data?: {
+    centros: RkwCentroRecord[];
+    despesas: RkwDespesaRecord[];
+    maquinas: RkwMaquinaRecord[];
+    versoes: RkwVersaoRecord[];
+    pendenteReprocessamento: boolean;
+    configFinanceira?: ConfigFinanceiraState;
+  };
+  error?: { message?: string };
+}
+
+async function fetchRkwSnapshot(): Promise<{
+  ok: boolean;
+  data?: NonNullable<RkwApiResponse["data"]>;
+  errorMessage?: string;
+}> {
+  const res = await fetch("/api/v1/mg/rkw", { cache: "no-store" });
+  const json = (await res.json()) as RkwApiResponse;
+  if (!res.ok || !json.ok || !json.data) {
+    return { ok: false, errorMessage: json.error?.message };
+  }
+  return { ok: true, data: json.data };
+}
+
+export function RkwWorkspaceView() {
+  const t = useT();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [savingFin, setSavingFin] = useState(false);
+  const [reprocessing, setReprocessing] = useState(false);
+  const [importingModel, setImportingModel] = useState(false);
+
+  const [centros, setCentros] = useState<RkwCentroRecord[]>([]);
+  const [despesas, setDespesas] = useState<RkwDespesaRecord[]>([]);
+  const [maquinas, setMaquinas] = useState<RkwMaquinaRecord[]>([]);
+  const [versoes, setVersoes] = useState<RkwVersaoRecord[]>([]);
+  const [pendente, setPendente] = useState(false);
+  const [configFin, setConfigFin] = useState<ConfigFinanceiraState>({
+    margem_lucro_padrao_pct: DEFAULT_CONFIG_FINANCEIRA_COMPLETA.margem_lucro_padrao_pct,
+    margem_minima_alerta_pct: DEFAULT_CONFIG_FINANCEIRA_COMPLETA.margem_minima_alerta_pct,
+    impostos_padrao_pct: DEFAULT_CONFIG_FINANCEIRA_COMPLETA.impostos_padrao_pct,
+    taxa_pix_pct: DEFAULT_CONFIG_FINANCEIRA_COMPLETA.taxa_pix_pct,
+    taxa_dinheiro_pct: DEFAULT_CONFIG_FINANCEIRA_COMPLETA.taxa_dinheiro_pct,
+    taxa_debito_pct: DEFAULT_CONFIG_FINANCEIRA_COMPLETA.taxa_debito_pct,
+    alerta_vencimento_dias: 3,
+  });
+
+  const [expenseSearch, setExpenseSearch] = useState("");
+  const [expenseFilterCentro, setExpenseFilterCentro] = useState<string>("all");
+  const [machineFilterMode, setMachineFilterMode] = useState<"vinculadas" | "todas">("vinculadas");
+  const [machineSearch, setMachineSearch] = useState("");
+
+  const [centroModal, setCentroModal] = useState<{ record: RkwCentroRecord; isNew: boolean } | null>(null);
+  const [despesaModal, setDespesaModal] = useState<{ record: RkwDespesaRecord; isNew: boolean } | null>(null);
+  const [maquinaModal, setMaquinaModal] = useState<RkwMaquinaRecord | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [formulasOpen, setFormulasOpen] = useState(false);
+
+  const applyServerData = useCallback((data: NonNullable<RkwApiResponse["data"]>) => {
+    setCentros(data.centros);
+    setDespesas(data.despesas);
+    setMaquinas(data.maquinas);
+    setVersoes(data.versoes);
+    setPendente(data.pendenteReprocessamento);
+    if (data.configFinanceira) {
+      setConfigFin({
+        margem_lucro_padrao_pct: data.configFinanceira.margem_lucro_padrao_pct,
+        margem_minima_alerta_pct: data.configFinanceira.margem_minima_alerta_pct,
+        impostos_padrao_pct: data.configFinanceira.impostos_padrao_pct,
+        taxa_pix_pct: data.configFinanceira.taxa_pix_pct,
+        taxa_dinheiro_pct: data.configFinanceira.taxa_dinheiro_pct,
+        taxa_debito_pct: data.configFinanceira.taxa_debito_pct,
+        alerta_vencimento_dias: data.configFinanceira.alerta_vencimento_dias ?? 3,
+      });
+    }
+  }, []);
+
+  const handleSnapshotResult = useCallback(
+    (result: Awaited<ReturnType<typeof fetchRkwSnapshot>>) => {
+      if (!result.ok || !result.data) {
+        const msg = result.errorMessage ?? t("Erro ao carregar Mapa RKW.");
+        setLoadError(msg);
+        toast.error(msg);
+        return;
+      }
+      applyServerData(result.data);
+    },
+    [applyServerData, t]
+  );
+
+  const loadFromServer = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      handleSnapshotResult(await fetchRkwSnapshot());
+    } catch {
+      const msg = t("Falha de comunicação ao consultar Mapa RKW.");
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, [handleSnapshotResult, t]);
+
+  useEffect(() => {
+    let active = true;
+    fetchRkwSnapshot()
+      .then((result) => {
+        if (active) handleSnapshotResult(result);
+      })
+      .catch(() => {
+        if (!active) return;
+        const msg = t("Falha de comunicação ao consultar Mapa RKW.");
+        setLoadError(msg);
+        toast.error(msg);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [handleSnapshotResult, t]);
+
+  const maquinasParaCalculo = useMemo(() => {
+    const linked = maquinas.filter((m) => m.rkw_centro_custo_id !== null);
+    return linked.length > 0 ? linked : maquinas.slice(0, 4);
+  }, [maquinas]);
+
+  const resultado = useMemo(
+    () => computeRkwState(centros, despesas, maquinas),
+    [centros, despesas, maquinas]
+  );
+
+  const resultadoParque = useMemo(
+    () => computeRkwState(centros, despesas, maquinasParaCalculo),
+    [centros, despesas, maquinasParaCalculo]
+  );
+
+  const centroById = useMemo(() => new Map(centros.map((c) => [c.id, c])), [centros]);
+  const criterioLabelMap = useMemo(
+    () => new Map<string, string>(CRITERIOS_RATEIO_RKW.map((c) => [c.id, c.label])),
+    []
+  );
+
+  const filteredDespesas = useMemo(() => {
+    const q = expenseSearch.trim().toLowerCase();
+    return despesas.filter((d) => {
+      if (!d.ativo) return false;
+      if (expenseFilterCentro === "global" && d.centro_custo_id !== null) return false;
+      if (expenseFilterCentro !== "all" && expenseFilterCentro !== "global" && d.centro_custo_id !== expenseFilterCentro) {
+        return false;
+      }
+      if (!q) return true;
+      return `${d.categoria} ${d.descricao}`.toLowerCase().includes(q);
+    });
+  }, [despesas, expenseSearch, expenseFilterCentro]);
+
+  const totalDespesasFiltradas = useMemo(
+    () => filteredDespesas.reduce((acc, d) => acc + d.valor_mensal, 0),
+    [filteredDespesas]
+  );
+
+  const linkedCount = useMemo(
+    () => maquinas.filter((m) => m.rkw_centro_custo_id !== null).length,
+    [maquinas]
+  );
+
+  const displayedMachineResults = useMemo(() => {
+    const q = machineSearch.trim().toLowerCase();
+    return resultado.maquinas.filter((m) => {
+      const isLinked = m.centroCustoId !== null;
+      if (machineFilterMode === "vinculadas" && !q && !isLinked) return false;
+      if (!q) return true;
+      const cc = m.centroCustoId ? centroById.get(m.centroCustoId) : null;
+      return `${m.nome} ${cc?.codigo ?? ""} ${cc?.nome ?? ""}`.toLowerCase().includes(q);
+    });
+  }, [resultado.maquinas, machineFilterMode, machineSearch, centroById]);
+
+  const eficienciaMedia = useMemo(() => {
+    const prods = centros.filter((c) => c.ativo && c.tipo_centro === "produtivo");
+    if (prods.length === 0) return 0;
+    return prods.reduce((acc, c) => acc + c.eficiencia_operacional_pct, 0) / prods.length;
+  }, [centros]);
+
+  const versaoAtualNum = versoes[0]?.versao_numero ?? 1;
+
+  const handleSaveCentro = async (draft: RkwCentroRecord) => {
+    const parsed = CentroCustoRkwSchema.safeParse(draft);
+    if (!parsed.success) {
+      toast.error(parsed.error.issues[0]?.message ?? t("Corrija os campos do centro de custo."));
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const isNew = centroModal?.isNew ?? false;
+      const res = await fetch("/api/v1/mg/rkw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save_centro",
+          id: isNew ? undefined : draft.id,
+          payload: parsed.data,
+        }),
+      });
+      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
+      if (!res.ok || !json.ok) {
+        toast.error(json.error?.message ?? t("Erro ao salvar centro de custo."));
+        return;
+      }
+      setCentroModal(null);
+      toast.success(isNew ? t("Centro de custo criado.") : t("Centro de custo atualizado."));
+      await loadFromServer();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteCentro = async (id: string) => {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/v1/mg/rkw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete_centro", id }),
+      });
+      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
+      if (!res.ok || !json.ok) {
+        toast.error(json.error?.message ?? t("Erro ao inativar centro de custo."));
+        return;
+      }
+      setCentroModal(null);
+      toast.success(t("Centro inativado com segurança."));
+      await loadFromServer();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveDespesa = async (draft: RkwDespesaRecord) => {
+    const parsed = DespesaMensalRkwSchema.safeParse(draft);
+    if (!parsed.success) {
+      toast.error(parsed.error.issues[0]?.message ?? t("Corrija os campos da despesa."));
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const isNew = despesaModal?.isNew ?? false;
+      const res = await fetch("/api/v1/mg/rkw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save_despesa",
+          id: isNew ? undefined : draft.id,
+          payload: parsed.data,
+        }),
+      });
+      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
+      if (!res.ok || !json.ok) {
+        toast.error(json.error?.message ?? t("Erro ao salvar despesa mensal."));
+        return;
+      }
+      setDespesaModal(null);
+      toast.success(isNew ? t("Despesa mensal lançada.") : t("Despesa atualizada."));
+      await loadFromServer();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteDespesa = async (id: string) => {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/v1/mg/rkw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete_despesa", id }),
+      });
+      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
+      if (!res.ok || !json.ok) {
+        toast.error(json.error?.message ?? t("Erro ao inativar despesa."));
+        return;
+      }
+      setDespesaModal(null);
+      toast.success(t("Despesa inativada."));
+      await loadFromServer();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveMaquinaRkw = async (draft: RkwMaquinaRecord) => {
+    const parsed = MaquinaRkwVinculoSchema.safeParse({
+      rkw_centro_custo_id: draft.rkw_centro_custo_id,
+      custo_hora_rkw_manual: draft.custo_hora_rkw_manual,
+      valor_equipamento: draft.valor_equipamento,
+      valor_residual: draft.valor_residual,
+      vida_util_meses: draft.vida_util_meses,
+      horas_mes_referencia: draft.horas_mes_referencia,
+    });
+    if (!parsed.success) {
+      toast.error(parsed.error.issues[0]?.message ?? t("Erro nos parâmetros da máquina."));
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await fetch("/api/v1/mg/rkw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "vincular_maquina",
+          maquinaId: draft.id,
+          payload: parsed.data,
+        }),
+      });
+      const json = (await res.json()) as { ok: boolean; error?: { message?: string } };
+      if (!res.ok || !json.ok) {
+        toast.error(json.error?.message ?? t("Erro ao atualizar máquina."));
+        return;
+      }
+      setMaquinaModal(null);
+      toast.success(t("Vínculo e custo-hora da máquina atualizados."));
+      await loadFromServer();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReprocessar = async () => {
+    setReprocessing(true);
+    try {
+      const res = await fetch("/api/v1/mg/rkw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "reprocessar",
+          payload: {
+            observacao: `Reprocessamento RKW (${centros.filter((c) => c.ativo).length} centros, ${despesas.filter((d) => d.ativo).length} despesas)`,
+          },
+        }),
+      });
+      const json = (await res.json()) as {
+        ok: boolean;
+        data?: { versao: RkwVersaoRecord; state: RkwApiResponse["data"] };
+        error?: { message?: string };
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        toast.error(json.error?.message ?? t("Falha ao reprocessar Mapa RKW."));
+        return;
+      }
+      if (json.data.state) {
+        applyServerData(json.data.state);
+      } else {
+        await loadFromServer();
+      }
+      toast.success(
+        `${t("Custos RKW reprocessados")} (v${json.data.versao.versao_numero})! ${formatBRL(json.data.versao.custo_hora_medio_parque)}/h.`
+      );
+    } finally {
+      setReprocessing(false);
+    }
+  };
+
+  const handleImportarModelo = async () => {
+    setImportingModel(true);
+    try {
+      const res = await fetch("/api/v1/mg/rkw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "importar_modelo" }),
+      });
+      const json = (await res.json()) as {
+        ok: boolean;
+        data?: { seeded: boolean; state?: RkwApiResponse["data"] };
+        error?: { message?: string };
+      };
+      if (!res.ok || !json.ok) {
+        toast.error(json.error?.message ?? t("Falha ao importar estrutura modelo RKW."));
+        return;
+      }
+      toast.success(t("Estrutura modelo RKW (5 centros + 10 despesas) importada!"));
+      if (json.data?.state) {
+        applyServerData(json.data.state);
+      } else {
+        await loadFromServer();
+      }
+    } finally {
+      setImportingModel(false);
+    }
+  };
+
+  const handleSaveConfigFinanceira = async () => {
+    setSavingFin(true);
+    try {
+      const res = await fetch("/api/v1/mg/rkw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save_config_financeira",
+          payload: configFin,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok: boolean;
+        data?: ConfigFinanceiraState;
+        error?: { message?: string };
+      };
+      if (!res.ok || !json.ok) {
+        toast.error(json.error?.message ?? t("Erro ao salvar configuração financeira."));
+        return;
+      }
+      if (json.data) {
+        setConfigFin(json.data);
+      }
+      toast.success(t("Margem, impostos e taxas salvos com sucesso."));
+    } finally {
+      setSavingFin(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-[1520px] space-y-5">
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 shadow-xs"
+        style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold"
+            style={{
+              backgroundColor: loadError ? "var(--crm-coral-soft)" : "var(--crm-accent-soft)",
+              color: loadError ? "var(--crm-coral-fg)" : "var(--crm-accent)",
+            }}
+          >
+            <Database className="h-3.5 w-3.5" />
+            {loading
+              ? t("Consultando RKW...")
+              : loadError
+                ? loadError
+                : t("Mapa RKW • Sincronizado com Máquinas")}
+          </span>
+
+          {pendente && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+              style={{ backgroundColor: "var(--crm-amber-soft)", color: "var(--crm-amber-fg)" }}
+            >
+              <AlertTriangle className="h-3 w-3" />
+              {t("Alterações não reprocessadas")}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!loading && centros.length === 0 && (
+            <button
+              type="button"
+              disabled={importingModel}
+              onClick={() => void handleImportarModelo()}
+              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:opacity-90 disabled:opacity-60"
+              style={{
+                borderColor: "var(--crm-accent)",
+                backgroundColor: "var(--crm-accent-soft)",
+                color: "var(--crm-accent)",
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              {importingModel ? t("Importando...") : t("Importar Modelo Base RKW")}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setFormulasOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:opacity-85"
+            style={{
+              borderColor: "var(--crm-border-strong)",
+              backgroundColor: "var(--crm-surface)",
+              color: "var(--crm-text)",
+            }}
+          >
+            <Calculator className="h-3.5 w-3.5" style={{ color: "var(--crm-accent)" }} />
+            {t("Fórmulas & Memória")}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:opacity-85"
+            style={{
+              borderColor: "var(--crm-border-strong)",
+              backgroundColor: "var(--crm-surface)",
+              color: "var(--crm-text)",
+            }}
+          >
+            <History className="h-3.5 w-3.5" style={{ color: "var(--crm-accent)" }} />
+            {t("Histórico de Alterações")} (v{versaoAtualNum})
+          </button>
+
+          <button
+            type="button"
+            disabled={reprocessing}
+            onClick={() => void handleReprocessar()}
+            className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold shadow-xs transition hover:opacity-95 disabled:opacity-60"
+            style={{ backgroundColor: "var(--crm-accent)", color: "var(--crm-accent-fg)" }}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${reprocessing ? "animate-spin" : ""}`} />
+            {reprocessing ? t("Reprocessando...") : t("Reprocessar Custos RKW")}
+          </button>
+        </div>
+      </div>
+
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <SpotlightCard className="rounded-2xl border p-4 shadow-xs">
+          <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Despesas Mensais Totais")}
+          </div>
+          <div className="mt-1.5 font-mono text-2xl font-extrabold tabular-nums">
+            <CountUp value={resultadoParque.totalDespesasMensais} format="currency" />
+          </div>
+          <p className="mt-1 text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Folha, Aluguel, Energia, Manutenção")} ({despesas.filter((d) => d.ativo).length} {t("lançamentos")})
+          </p>
+        </SpotlightCard>
+
+        <SpotlightCard className="rounded-2xl border p-4 shadow-xs">
+          <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Custos Indiretos Rateados")}
+          </div>
+          <div className="mt-1.5 font-mono text-2xl font-extrabold tabular-nums">
+            <CountUp value={resultadoParque.totalCustosIndiretosRateados} format="currency" />
+          </div>
+          <p className="mt-1 text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Critérios: Peso Produtivo + Área m² + kWh")}
+          </p>
+        </SpotlightCard>
+
+        <SpotlightCard className="rounded-2xl border p-4 shadow-xs">
+          <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Horas Produtivas Efetivas")}
+          </div>
+          <div className="mt-1.5 font-mono text-2xl font-extrabold tabular-nums">
+            <CountUp value={resultadoParque.totalHorasEfetivasProdutivas} decimals={0} suffix={` h / ${t("mês")}`} />
+          </div>
+          <p className="mt-1 text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Eficiência operacional média:")} {formatNumberBR(eficienciaMedia, 1, 1)}%
+          </p>
+        </SpotlightCard>
+
+        <SpotlightCard className="rounded-2xl border p-4 shadow-xs">
+          <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Custo-Hora Médio Parque")}
+          </div>
+          <div className="mt-1.5 font-mono text-2xl font-extrabold tabular-nums">
+            <CountUp value={resultadoParque.custoHoraMedioParque} format="currency" suffix=" / h" />
+          </div>
+          <div className="mt-1.5">
+            <span
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold"
+              style={{
+                backgroundColor: pendente ? "var(--crm-amber-soft)" : "var(--crm-accent-soft)",
+                color: pendente ? "var(--crm-amber-fg)" : "var(--crm-accent)",
+              }}
+            >
+              {pendente ? t("Aguardando Reprocessamento") : t("Alimentando Orçamentos")}
+            </span>
+          </div>
+        </SpotlightCard>
+      </section>
+
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        <div className="space-y-5 xl:col-span-7">
+          <section
+            className="rounded-2xl border p-5 shadow-xs"
+            style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
+          >
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold">{t("Centros de Custos Produtivos & Auxiliares")}</h2>
+                <p className="text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+                  {t("(Custo Direto + Rateio Indireto) ÷ Horas Produtivas Efetivas • Clique na linha para editar")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setCentroModal({
+                    isNew: true,
+                    record: {
+                      id: `new-cc-${Date.now()}`,
+                      codigo: "CC-NOVO",
+                      nome: "Novo Setor Produtivo",
+                      tipo_centro: "produtivo",
+                      horas_disponiveis_mes: 200,
+                      eficiencia_operacional_pct: 80,
+                      horas_produtivas_mes: 160,
+                      area_m2: 30,
+                      consumo_kwh_instalado: 10,
+                      numero_funcionarios: 1,
+                      peso_rateio_indireto: 10,
+                      custo_direto_mensal: 0,
+                      custo_indireto_rateado: 0,
+                      custo_hora_rkw_calculado: 0,
+                      ativo: true,
+                    },
+                  })
+                }
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-semibold transition hover:opacity-85"
+                style={{
+                  borderColor: "var(--crm-border-strong)",
+                  backgroundColor: "var(--crm-surface-muted)",
+                  color: "var(--crm-text)",
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("Novo Centro")}
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr
+                    className="border-b text-[10px] font-bold uppercase tracking-wider"
+                    style={{ borderColor: "var(--crm-border)", color: "var(--crm-text-subtle)" }}
+                  >
+                    <th className="py-2 pr-3">{t("Código / Setor")}</th>
+                    <th className="px-2 py-2">{t("Tipo")}</th>
+                    <th className="px-2 py-2 text-right">{t("Horas/Mês")}</th>
+                    <th className="px-2 py-2 text-right">{t("Direto (R$)")}</th>
+                    <th className="px-2 py-2 text-right">{t("Rateio (R$)")}</th>
+                    <th className="py-2 pl-2 text-right">{t("Custo/Hora")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {resultado.centros.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-xs" style={{ color: "var(--crm-text-subtle)" }}>
+                        {t("Nenhum centro de custo cadastrado. Clique em Novo Centro ou importe o modelo base.")}
+                      </td>
+                    </tr>
+                  ) : (
+                    resultado.centros.map((c) => {
+                      const raw = centroById.get(c.id);
+                      const isAux = c.tipoCentro === "auxiliar_rateio";
+                      return (
+                        <tr
+                          key={c.id}
+                          onClick={() => raw && setCentroModal({ record: raw, isNew: false })}
+                          className="cursor-pointer border-b last:border-b-0 transition hover:opacity-90"
+                          style={{ borderColor: "var(--crm-border)" }}
+                        >
+                          <td className="py-2.5 pr-3">
+                            <span className="font-bold">{c.codigo}</span>{" "}
+                            <span style={{ color: "var(--crm-text-muted)" }}>• {c.nome}</span>
+                          </td>
+                          <td className="px-2 py-2.5">
+                            <span
+                              className="inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-[10.5px] font-semibold"
+                              style={{
+                                backgroundColor: isAux ? "var(--crm-amber-soft)" : "var(--crm-accent-soft)",
+                                color: isAux ? "var(--crm-amber-fg)" : "var(--crm-accent)",
+                              }}
+                            >
+                              {isAux ? t("Auxiliar") : t("Produtivo")}
+                            </span>
+                          </td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            {isAux ? "—" : `${formatNumberBR(c.horasEfetivasMes, 0, 2)} h`}
+                          </td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            {formatNumberBR(c.custoDiretoMensal, 2, 2)}
+                          </td>
+                          <td
+                            className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap"
+                            style={{ color: isAux ? "var(--crm-text-subtle)" : "var(--crm-text)" }}
+                          >
+                            {formatNumberBR(c.custoIndiretoRateado, 2, 2)}
+                          </td>
+                          <td className="py-2.5 pl-2 text-right font-mono font-extrabold tabular-nums whitespace-nowrap">
+                            {isAux ? formatBRL(0) : formatBRL(c.custoHoraBaseSetor)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section
+            className="rounded-2xl border p-5 shadow-xs"
+            style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
+          >
+            <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-sm font-bold">
+                  {t("Composição Final por Máquina (Base Setor + Depreciação Horária)")}
+                </h2>
+                <p className="text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+                  {t("Máquinas vindas de")}{" "}
+                  <Link href="/app/cadastros-tecnicos?tab=maquinas" className="font-semibold underline" style={{ color: "var(--crm-accent)" }}>
+                    {t("Cadastros Técnicos")}
+                  </Link>{" "}
+                  • {t("Clique na máquina para vincular setor ou aplicar override")}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold"
+                  style={{ backgroundColor: "var(--crm-surface-muted)", color: "var(--crm-text-muted)" }}
+                >
+                  <Activity className="h-3 w-3 shrink-0" style={{ color: "var(--crm-accent)" }} />
+                  {linkedCount} {t("vinculadas")}
+                </span>
+                <Link
+                  href="/app/cadastros-tecnicos?tab=maquinas"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-0.5 text-[10.5px] font-semibold transition hover:opacity-85"
+                  style={{ borderColor: "var(--crm-border-strong)", color: "var(--crm-accent)" }}
+                >
+                  {t("Cadastros")}
+                  <ArrowUpRight className="h-3 w-3" />
+                </Link>
+              </div>
+            </div>
+
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[180px] flex-1">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2"
+                  style={{ color: "var(--crm-text-subtle)" }}
+                />
+                <input
+                  type="text"
+                  value={machineSearch}
+                  onChange={(e) => setMachineSearch(e.target.value)}
+                  placeholder={t("Buscar máquina do cadastro...")}
+                  className="h-8 w-full rounded-lg border pr-2.5 pl-8 text-xs outline-hidden"
+                  style={{
+                    backgroundColor: "var(--crm-surface-muted)",
+                    borderColor: "var(--crm-border)",
+                    color: "var(--crm-text)",
+                  }}
+                />
+              </div>
+              <PillNav<"vinculadas" | "todas">
+                size="xs"
+                ariaLabel={t("Filtrar máquinas RKW")}
+                value={machineFilterMode}
+                onChange={setMachineFilterMode}
+                items={[
+                  { id: "vinculadas", label: `${t("Vinculadas")} (${linkedCount})` },
+                  { id: "todas", label: `${t("Todas")} (${maquinas.length})` },
+                ]}
+              />
+            </div>
+
+            <div className="max-h-[340px] overflow-x-auto overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr
+                    className="border-b text-[10px] font-bold uppercase tracking-wider"
+                    style={{ borderColor: "var(--crm-border)", color: "var(--crm-text-subtle)" }}
+                  >
+                    <th className="py-2 pr-3">{t("Máquina")}</th>
+                    <th className="px-2 py-2">{t("Setor RKW")}</th>
+                    <th className="px-2 py-2 text-right">{t("Base Setor/h")}</th>
+                    <th className="px-2 py-2 text-right">{t("Depreciação/h")}</th>
+                    <th className="py-2 pl-2 text-right">{t("Custo-Hora Efetivo")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {displayedMachineResults.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-xs" style={{ color: "var(--crm-text-subtle)" }}>
+                        {t("Nenhuma máquina encontrada. Clique em Todas para vincular equipamentos do Cadastro Técnico.")}
+                      </td>
+                    </tr>
+                  ) : (
+                    displayedMachineResults.map((m) => {
+                      const raw = maquinas.find((x) => x.id === m.id);
+                      const cc = m.centroCustoId ? centroById.get(m.centroCustoId) : null;
+                      return (
+                        <tr
+                          key={m.id}
+                          onClick={() => raw && setMaquinaModal(raw)}
+                          className="cursor-pointer border-b last:border-b-0 transition hover:opacity-90"
+                          style={{ borderColor: "var(--crm-border)" }}
+                        >
+                          <td className="py-2.5 pr-3">
+                            <div className="flex items-center gap-2 font-semibold">
+                              <span>{m.nome}</span>
+                              {m.usandoOverrideManual && (
+                                <span
+                                  className="rounded-sm px-1.5 py-0.5 text-[9.5px] font-bold"
+                                  style={{ backgroundColor: "var(--crm-amber-soft)", color: "var(--crm-amber-fg)" }}
+                                >
+                                  Override
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-2 py-2.5 whitespace-nowrap">
+                            {cc ? (
+                              <span
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-[10.5px] font-medium"
+                                style={{ backgroundColor: "var(--crm-surface-muted)", color: "var(--crm-text-muted)" }}
+                              >
+                                <Layers className="h-3 w-3 shrink-0" />
+                                {cc.codigo}
+                              </span>
+                            ) : (
+                              <span className="whitespace-nowrap text-[11px]" style={{ color: "var(--crm-amber-fg)" }}>
+                                {t("Sem vínculo")}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            {formatBRL(m.custoHoraSetorBase)}
+                          </td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            {formatBRL(m.depreciacaoHora)}
+                          </td>
+                          <td
+                            className="py-2.5 pl-2 text-right font-mono font-extrabold tabular-nums whitespace-nowrap"
+                            style={{ color: m.usandoOverrideManual ? "var(--crm-amber-fg)" : "var(--crm-accent)" }}
+                          >
+                            {formatBRL(m.custoHoraRkwEfetivo)}/h
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <section
+          className="flex flex-col rounded-2xl border p-5 shadow-xs xl:col-span-5"
+          style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
+        >
+          <div className="mb-3 flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold">{t("Despesas Mensais (Integrado)")}</h2>
+              <p className="text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+                {t("Lançamentos por natureza e critério de rateio • Clique para editar")}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setDespesaModal({
+                  isNew: true,
+                  record: {
+                    id: `new-desp-${Date.now()}`,
+                    centro_custo_id: null,
+                    categoria: "Salários e Encargos",
+                    descricao: "",
+                    valor_mensal: 1500,
+                    criterio_rateio: "peso_produtivo",
+                    ratear_entre_produtivos: true,
+                    ativo: true,
+                  },
+                })
+              }
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-semibold transition hover:opacity-85"
+              style={{
+                borderColor: "var(--crm-border-strong)",
+                backgroundColor: "var(--crm-surface-muted)",
+                color: "var(--crm-text)",
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t("Despesa")}
+            </button>
+          </div>
+
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[160px] flex-1">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2"
+                style={{ color: "var(--crm-text-subtle)" }}
+              />
+              <input
+                type="text"
+                value={expenseSearch}
+                onChange={(e) => setExpenseSearch(e.target.value)}
+                placeholder={t("Filtrar despesa ou natureza...")}
+                className="h-8 w-full rounded-lg border pr-2.5 pl-8 text-xs outline-hidden"
+                style={{
+                  backgroundColor: "var(--crm-surface-muted)",
+                  borderColor: "var(--crm-border)",
+                  color: "var(--crm-text)",
+                }}
+              />
+            </div>
+
+            <div className="flex items-center gap-1">
+              <Sliders className="h-3.5 w-3.5" style={{ color: "var(--crm-text-subtle)" }} />
+              <select
+                value={expenseFilterCentro}
+                onChange={(e) => setExpenseFilterCentro(e.target.value)}
+                aria-label={t("Filtrar por centro de custo")}
+                className="h-8 rounded-lg border px-2 text-xs outline-hidden"
+                style={{
+                  backgroundColor: "var(--crm-surface-muted)",
+                  borderColor: "var(--crm-border)",
+                  color: "var(--crm-text)",
+                }}
+              >
+                <option value="all">{t("Todos os Centros")}</option>
+                <option value="global">{t("Global (Rateio)")}</option>
+                {centros
+                  .filter((c) => c.ativo)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.codigo}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr
+                  className="border-b text-[10px] font-bold uppercase tracking-wider"
+                  style={{ borderColor: "var(--crm-border)", color: "var(--crm-text-subtle)" }}
+                >
+                  <th className="py-2 pr-2">{t("Natureza / Descrição")}</th>
+                  <th className="px-2 py-2">{t("Rateio")}</th>
+                  <th className="py-2 pl-2 text-right">{t("Valor/Mês")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredDespesas.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} className="py-10 text-center text-xs" style={{ color: "var(--crm-text-subtle)" }}>
+                      {t("Nenhuma despesa encontrada neste filtro.")}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredDespesas.map((d) => {
+                    const cc = d.centro_custo_id ? centroById.get(d.centro_custo_id) : null;
+                    const criterioStr =
+                      d.criterio_rateio === "direto_cc" && cc
+                        ? `${t("Direto")} ${cc.codigo}`
+                        : t(criterioLabelMap.get(d.criterio_rateio) ?? d.criterio_rateio);
+                    return (
+                      <tr
+                        key={d.id}
+                        onClick={() => setDespesaModal({ record: d, isNew: false })}
+                        className="cursor-pointer border-b last:border-b-0 transition hover:opacity-90"
+                        style={{ borderColor: "var(--crm-border)" }}
+                      >
+                        <td className="py-2.5 pr-2">
+                          <div className="font-bold leading-snug">{t(d.categoria)}</div>
+                          <div className="text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+                            {d.descricao}
+                          </div>
+                        </td>
+                        <td className="px-2 py-2.5 whitespace-nowrap text-[11px]" style={{ color: "var(--crm-text-muted)" }}>
+                          {criterioStr}
+                        </td>
+                        <td className="py-2.5 pl-2 text-right font-mono font-bold tabular-nums whitespace-nowrap">
+                          {formatBRL(d.valor_mensal)}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div
+            className="mt-3 flex items-center justify-between border-t pt-3 text-xs"
+            style={{ borderColor: "var(--crm-border)" }}
+          >
+            <span style={{ color: "var(--crm-text-subtle)" }}>
+              {t("Exibindo")} {filteredDespesas.length} {t("lançamento(s)")}
+            </span>
+            <div className="font-mono font-extrabold tabular-nums">
+              {t("Subtotal:")} <span style={{ color: "var(--crm-accent)" }}>{formatBRL(totalDespesasFiltradas)}</span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Formação de Preço & Margem Financeira Padrão */}
+      <section
+        className="rounded-2xl border p-5 shadow-xs"
+        style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
+      >
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5">
+            <Percent className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--crm-accent)" }} />
+            <div>
+              <h2 className="text-sm font-bold">{t("Formação de Preço, Margem & Taxas Financeiras")}</h2>
+              <p className="text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+                {t("Percentuais padrão aplicados nos orçamentos pelo Mark-up Divisor.")}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={savingFin}
+            onClick={() => void handleSaveConfigFinanceira()}
+            className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold shadow-xs transition hover:opacity-90 disabled:opacity-60"
+            style={{ backgroundColor: "var(--crm-accent)", color: "var(--crm-accent-fg)" }}
+          >
+            <Save className="h-3.5 w-3.5" />
+            {savingFin ? t("Salvando...") : t("Salvar Configuração Financeira")}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-7">
+          <PercentField
+            label={t("Margem Padrão")}
+            value={configFin.margem_lucro_padrao_pct}
+            step={0.5}
+            onValueChange={(v) => setConfigFin({ ...configFin, margem_lucro_padrao_pct: v })}
+          />
+          <PercentField
+            label={t("Margem Mín. Alerta")}
+            value={configFin.margem_minima_alerta_pct}
+            step={0.5}
+            onValueChange={(v) => setConfigFin({ ...configFin, margem_minima_alerta_pct: v })}
+          />
+          <PercentField
+            label={t("Impostos Padrão")}
+            value={configFin.impostos_padrao_pct}
+            step={0.1}
+            decimals={2}
+            onValueChange={(v) => setConfigFin({ ...configFin, impostos_padrao_pct: v })}
+          />
+          <PercentField
+            label={t("Taxa PIX")}
+            value={configFin.taxa_pix_pct}
+            step={0.1}
+            decimals={2}
+            onValueChange={(v) => setConfigFin({ ...configFin, taxa_pix_pct: v })}
+          />
+          <PercentField
+            label={t("Taxa Dinheiro")}
+            value={configFin.taxa_dinheiro_pct}
+            step={0.1}
+            decimals={2}
+            onValueChange={(v) => setConfigFin({ ...configFin, taxa_dinheiro_pct: v })}
+          />
+          <PercentField
+            label={t("Taxa Débito")}
+            value={configFin.taxa_debito_pct}
+            step={0.1}
+            decimals={2}
+            onValueChange={(v) => setConfigFin({ ...configFin, taxa_debito_pct: v })}
+          />
+          <NumericField
+            label={t("Alerta Venc. (dias)")}
+            value={configFin.alerta_vencimento_dias}
+            integer
+            min={0}
+            max={60}
+            onValueChange={(v) => setConfigFin({ ...configFin, alerta_vencimento_dias: v })}
+          />
+        </div>
+      </section>
+
+      {centroModal && (
+        <CentroCustoModal
+          initial={centroModal.record}
+          isNew={centroModal.isNew}
+          saving={saving}
+          onClose={() => setCentroModal(null)}
+          onSave={(draft) => void handleSaveCentro(draft)}
+          onDelete={centroModal.isNew ? undefined : (id) => void handleDeleteCentro(id)}
+        />
+      )}
+
+      {despesaModal && (
+        <DespesaModal
+          initial={despesaModal.record}
+          isNew={despesaModal.isNew}
+          centros={centros}
+          saving={saving}
+          onClose={() => setDespesaModal(null)}
+          onSave={(draft) => void handleSaveDespesa(draft)}
+          onDelete={despesaModal.isNew ? undefined : (id) => void handleDeleteDespesa(id)}
+        />
+      )}
+
+      {maquinaModal && (
+        <MaquinaRkwModal
+          maquina={maquinaModal}
+          centros={centros}
+          resultadoCalculado={resultado}
+          saving={saving}
+          onClose={() => setMaquinaModal(null)}
+          onSave={(draft) => void handleSaveMaquinaRkw(draft)}
+        />
+      )}
+
+      {historyOpen && (
+        <HistoricoVersoesModal versoes={versoes} onClose={() => setHistoryOpen(false)} />
+      )}
+
+      {formulasOpen && (
+        <FormulaMemoriaModal resultado={resultadoParque} onClose={() => setFormulasOpen(false)} />
+      )}
+    </div>
+  );
+}

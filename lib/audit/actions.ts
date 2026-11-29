@@ -1498,6 +1498,15 @@ export const AUDIT_ACTIONS = [
   // verificação, pois a trilha append-only não é lugar para identidade pessoal.
   "org.resend_account_connected",
   "org.resend_account_disconnected",
+  // Cadastros técnicos, presets, RKW, configuração financeira e onboarding da Gráfica (Fase 3)
+  "mg.cadastro_created",
+  "mg.cadastro_updated",
+  "mg.cadastro_inactivated",
+  "mg.presets_imported",
+  "mg.rkw_updated",
+  "mg.rkw_reprocessed",
+  "mg.config_financeira_updated",
+  "mg.onboarding_completed",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */

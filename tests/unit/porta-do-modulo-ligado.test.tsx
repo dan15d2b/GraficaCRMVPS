@@ -223,7 +223,8 @@ describe("o grupo é o que está NA TELA, não o rótulo do modelo de dados", ()
   it("os outros grupos seguem pelo próprio rótulo (controle)", () => {
     expect(ondeOModuloAparece("crm_b2b")[0]!.grupo).toBe("CRM");
     expect(ondeOModuloAparece("fluxos_atendimento")[0]!.grupo).toBe("Agente de IA");
-    expect(ondeOModuloAparece("honorarios")[0]!.grupo).toBe("Análise");
+    // Rule 1b substituiu /app/honorarios por /app/financeiro (nativo); painel_atendimento segue no grupo Análise.
+    expect(ondeOModuloAparece("painel_atendimento")[0]!.grupo).toBe("Análise");
   });
 });
 

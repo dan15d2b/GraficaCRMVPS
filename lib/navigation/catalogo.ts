@@ -18,7 +18,14 @@ import type { CapacidadeDaOrganizacao } from "@/lib/organizacao/capacidades";
  * Doutrina: docs/doctrine/sistema-vivo.md — "por qual porta se chega até mim?"
  */
 
-export type NavGroupId = "atendimento" | "crm" | "ia" | "canais" | "analise" | "organizacao";
+export type NavGroupId =
+  | "atendimento"
+  | "grafica"
+  | "crm"
+  | "ia"
+  | "canais"
+  | "analise"
+  | "organizacao";
 
 export interface NavGroup {
   id: NavGroupId;
@@ -91,6 +98,7 @@ export interface NavMetadata {
  */
 export const NAV_GROUPS: NavGroup[] = [
   { id: "atendimento", label: "Atendimento" },
+  { id: "grafica", label: "Gráfica", hub: { href: "/app/grafica", label: "Ver tudo em Gráfica" } },
   { id: "crm", label: "CRM", hub: { href: "/app/crm", label: "Ver tudo em CRM" } },
   { id: "ia", label: "Agente de IA", hub: { href: "/app/ai", label: "Ver tudo em IA" } },
   { id: "canais", label: "Canais" },
@@ -231,6 +239,83 @@ export const NAV_CATALOG = [
     sidebar: true,
   },
 
+  // ---- Gráfica — orçamentação, chão de fábrica, RKW e financeiro ----
+  {
+    href: "/app/orcamentos",
+    label: "Orçamentos",
+    description: "Orçamentos técnicos com nesting 2D, consumo de substrato, RKW e margem.",
+    icon: "Calculator",
+    group: "grafica",
+    section: "Operação diária",
+    minRole: "agent",
+    sidebar: true,
+  },
+  {
+    href: "/app/producao",
+    label: "Produção",
+    description: "Controle da fila de impressão, prazos de entrega e ordens de serviço ativas.",
+    icon: "ClipboardText",
+    group: "grafica",
+    section: "Operação diária",
+    minRole: "agent",
+    sidebar: true,
+  },
+  {
+    href: "/app/financeiro",
+    label: "Financeiro",
+    description: "Contas a receber e pagar, fluxo de caixa, taxas, cobranças e reconciliação da gráfica.",
+    icon: "ChartLineUp",
+    group: "grafica",
+    section: "Operação diária",
+    minRole: "manager",
+    sidebar: true,
+  },
+  {
+    href: "/app/estoque",
+    label: "Estoque & Retalhos",
+    description: "Substratos, insumos e retalhos reaproveitáveis por dimensão e localização.",
+    icon: "Package",
+    group: "grafica",
+    section: "Suprimentos & Chão de Fábrica",
+    minRole: "agent",
+  },
+  {
+    href: "/app/compras",
+    label: "Compras & Fornecedores",
+    description: "Pedidos de compra de papel, chapas, insumos e recebimento automático.",
+    icon: "ShoppingCart",
+    group: "grafica",
+    section: "Suprimentos & Chão de Fábrica",
+    minRole: "agent",
+  },
+  {
+    href: "/app/cadastros-tecnicos",
+    label: "Cadastros Técnicos",
+    description: "Parque de máquinas, substratos, acabamentos, fórmulas AST e importação CSV Zênite.",
+    icon: "Wrench",
+    group: "grafica",
+    section: "Engenharia & Setup",
+    minRole: "manager",
+  },
+  {
+    href: "/app/rkw",
+    label: "Custos RKW",
+    description: "Centros de custo, rateio de despesas mensais, custo-hora e margem financeira.",
+    icon: "Sliders",
+    group: "grafica",
+    section: "Engenharia & Setup",
+    minRole: "manager",
+  },
+  {
+    href: "/app/boas-vindas-grafica",
+    label: "Boas-Vindas Gráfica",
+    description: "Assistente de implantação inicial: empresa fiscal, presets e importação Zênite.",
+    icon: "Sparkle",
+    group: "grafica",
+    section: "Engenharia & Setup",
+    minRole: "manager",
+  },
+
   // ---- CRM — o funil ----
   {
     // ⚠️ ERA "Kanban", e a URL continua sendo. O nome saiu da interface porque o
@@ -247,24 +332,6 @@ export const NAV_CATALOG = [
     label: "Funis",
     description: "Seus funis de venda — clique em um para abrir o quadro de clientes.",
     icon: "Kanban",
-    group: "crm",
-    section: "O dia a dia da venda",
-    sidebar: true,
-  },
-  {
-    href: "/app/producao",
-    label: "Produção",
-    description: "Controle da fila de impressão, prazos de entrega e ordens de serviço ativas.",
-    icon: "ClipboardText",
-    group: "crm",
-    section: "O dia a dia da venda",
-    sidebar: true,
-  },
-  {
-    href: "/app/financeiro",
-    label: "Financeiro",
-    description: "Faturamento, comparativo entre meses, ticket médio e projeções de receita.",
-    icon: "ChartLineUp",
     group: "crm",
     section: "O dia a dia da venda",
     sidebar: true,
@@ -519,54 +586,13 @@ export const NAV_CATALOG = [
     // SEM `sidebar`, como a tela-mãe de Propostas: chega-se por Configurações.
   },
   {
-    // O BALCÃO. Fica em CRM, e não em Configurações, porque é uso diário de quem
-    // está com a cliente na frente — a tela irmã, em Configurações › Financeiro,
-    // é onde o negócio se descreve uma vez.
-    //
-    // `viewer` porque conferir o que foi lançado no dia não é privilégio de
-    // quem lança; o que a RLS impede é ele escrever.
-    href: "/app/comandas",
-    label: "Comandas",
-    description: "O que foi feito, por quem, e quanto o cliente paga.",
+    href: "/app/settings/fiscal",
+    label: "Configuração Fiscal & Boletos",
+    description: "Certificado A1, SEFAZ NF-e/NFS-e, provedor de boleto e Pix da gráfica.",
     icon: "Receipt",
-    group: "crm",
-    section: "O dia a dia da venda",
-    // ⚠️ FORA do sidebar, e isto foi MEDIDO, não escolhido por gosto. Com
-    // `sidebar: true` o menu passou a rolar em 1280×900 e o e2e
-    // `navegacao.spec.ts` ("nenhum grupo fica fora da dobra") reprovou — grupo
-    // abaixo da dobra é indistinguível de grupo que não existe. A regra escrita
-    // no comentário de densidade do `Sidebar.tsx` é esta: grupo COM hub não
-    // ganha linha nova no menu, a tela mora dentro do hub. O CRM tem hub desde
-    // Tarefas (PR #546), e raspar 4px de densidade de novo só adiaria a mesma
-    // conversa para a próxima tela.
-    //
-    // O balcão continua a um clique: CRM › Ver tudo em CRM › "O dia a dia da
-    // venda", e pelo ⌘K digitando "comanda".
-    minRole: "viewer",
-    // Módulo de tabela (ADR-0002, #1907): as cinco tabelas da comanda nascem na
-    // instalação do `financeiro` em `/admin/modulos`; sem ele a porta some, como
-    // `/app/honorarios`. O caixa (Configurações › Financeiro) é núcleo e fica.
-    modulo: "financeiro",
-  },
-  {
-    // O catálogo financeiro: contas, formas de pagamento e plano de contas.
-    //
-    // Fica em "Sua empresa" pelo mesmo motivo dos tipos de agendamento — é onde
-    // o negócio se DESCREVE, não onde o dia acontece. E vem ANTES de qualquer
-    // tela de venda porque a forma de pagamento é quem decide em que conta a
-    // entrada cai quando uma comanda é fechada: sem esta camada, a comanda não
-    // tem onde depositar.
-    href: "/app/settings/tenant/financeiro",
-    label: "Financeiro",
-    description: "Contas, formas de pagamento e como cada lançamento é classificado.",
-    icon: "ChartBar",
     group: "organizacao",
     section: "Sua empresa",
-    // Leitura para a organização, escrita para manager+ (é a RLS que decide).
-    // `viewer` aqui e não `manager`: quem só olha precisa conferir para onde o
-    // dinheiro vai, e esconder a tela não esconde o dado — só torna a
-    // conferência impossível.
-    minRole: "viewer",
+    minRole: "manager",
   },
   {
     // Estava enterrado em Configurações e ninguém sabia que existia — o achado
@@ -873,20 +899,13 @@ export const NAV_CATALOG = [
   // lista as cinco (`hubSections`), então as duas continuam a um clique, com a
   // frase que explica para que servem. O ⌘K também as acha por nome.
   {
-    // A terceira ponta do módulo financeiro: Configurações › Financeiro descreve
-    // para onde o dinheiro vai, CRM › Comandas é onde o dia acontece, e aqui se
-    // responde a pergunta do fim do mês.
-    //
-    // Fora do sidebar de propósito: é consulta periódica, não uso diário, e o
-    // hub de Análise é onde ela se encontra sem disputar pixel com o que se abre
-    // toda hora.
-    href: "/app/faturamento",
-    label: "Faturamento",
-    description: "Quanto entrou, de que forma, e quanto cada pessoa tem a receber.",
+    href: "/app/relatorios-grafica",
+    label: "Relatórios Gráfica",
+    description: "Indicadores de conversão, produção por setor, margem realizada e custos.",
     icon: "ChartBar",
     group: "analise",
-    section: "Dinheiro",
-    minRole: "viewer",
+    section: "Os números do período",
+    minRole: "manager",
   },
   {
     // Módulo opcional (ADR-0002), fonte `modulos_instalados` — a porta só existe
@@ -913,16 +932,6 @@ export const NAV_CATALOG = [
     section: "Sua empresa",
     minRole: "admin",
     modulo: "cadencias",
-  },
-  {
-    href: "/app/honorarios",
-    label: "Honorários",
-    description: "O modelo de cobrança de cada caso e o calendário de parcelas.",
-    icon: "ChartBar",
-    group: "analise",
-    section: "Dinheiro",
-    minRole: "viewer",
-    modulo: "honorarios",
   },
   {
     href: "/app/metrics",

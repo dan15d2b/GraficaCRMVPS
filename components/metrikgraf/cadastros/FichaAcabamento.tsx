@@ -1,0 +1,386 @@
+"use client";
+
+import React, { useMemo } from "react";
+import { SearchableSelect } from "@/components/metrikgraf/ui/SearchableSelect";
+import { useT } from "@/hooks/i18n/useT";
+import {
+  FINISH_CATEGORY_LABELS,
+  getFinishCategoryLabel,
+  getMachineFamilyMeta,
+} from "@/lib/metrikgraf/catalog/categories";
+import { formatBRL } from "@/lib/metrikgraf/format";
+import {
+  CheckboxField,
+  CurrencyField,
+  FichaActions,
+  FichaHeader,
+  FieldGroupLabel,
+  FieldShell,
+  NumericField,
+  PercentField,
+  PresetImportBar,
+  SectionCard,
+  SelectField,
+  TextField,
+} from "./CadastrosShared";
+import type {
+  FinishRecord,
+  FormulaRecord,
+  MachineRecord,
+  PresetCatalogItem,
+} from "./types";
+
+function getNum(obj: Record<string, unknown>, key: string, fallback = 0): number {
+  const v = obj[key];
+  return typeof v === "number" && Number.isFinite(v) ? v : Number(v ?? fallback) || fallback;
+}
+
+function getStr(obj: Record<string, unknown>, key: string, fallback = ""): string {
+  const v = obj[key];
+  return v !== undefined && v !== null ? String(v) : fallback;
+}
+
+function getBool(obj: Record<string, unknown>, key: string, fallback = false): boolean {
+  const v = obj[key];
+  return typeof v === "boolean" ? v : fallback;
+}
+
+export function FichaAcabamento({
+  finish,
+  presets,
+  machines,
+  formulas,
+  saving,
+  onChange,
+  onSave,
+  onDuplicate,
+  onDelete,
+  onImportPreset,
+  onOpenPresetModal,
+}: {
+  finish: FinishRecord;
+  presets: PresetCatalogItem[];
+  machines: MachineRecord[];
+  formulas: FormulaRecord[];
+  saving: boolean;
+  onChange: (next: FinishRecord) => void;
+  onSave: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onImportPreset: (preset: PresetCatalogItem) => void;
+  onOpenPresetModal: () => void;
+}) {
+  const t = useT();
+  const params = (finish.parametros_json ?? {}) as Record<string, unknown>;
+
+  const setParam = (key: string, val: unknown) => {
+    onChange({
+      ...finish,
+      parametros_json: { ...params, [key]: val },
+    });
+  };
+
+  const simCustoExemplo = useMemo(() => {
+    const setupCost = (finish.tempo_setup_min / 60) * finish.custo_hora_rkw;
+    const qtyRef = 100;
+    const prodCost =
+      finish.velocidade_hora > 0
+        ? (qtyRef / finish.velocidade_hora) * finish.custo_hora_rkw
+        : 0;
+    const insumoCost = qtyRef * finish.custo_insumo_unitario;
+    return setupCost + prodCost + insumoCost;
+  }, [finish]);
+
+  return (
+    <div className="space-y-5">
+      <FichaHeader
+        title={t("Ficha Técnica de Acabamento / Processo")}
+        categoryLabel={t(getFinishCategoryLabel(finish.categoria))}
+        isNew={finish.isNew}
+        presetCode={finish.preset_origem_codigo}
+        ativo={finish.ativo}
+        onToggleAtivo={() => onChange({ ...finish, ativo: !finish.ativo })}
+      />
+
+      <PresetImportBar
+        presets={presets}
+        activeFamilia={finish.categoria}
+        currentCodigo={finish.preset_origem_codigo}
+        onSelectPreset={onImportPreset}
+        onOpenModal={onOpenPresetModal}
+      />
+
+      <SectionCard>
+        <FieldGroupLabel label={t("Identificação & Aplicação")} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <TextField
+            label={t("Nome do Acabamento / Processo")}
+            value={finish.nome}
+            onChange={(nome) => onChange({ ...finish, nome })}
+            colSpan={2}
+          />
+          <FieldShell label={t("Categoria do Processo (17+ / Livre)")}>
+            <SearchableSelect
+              value={finish.categoria}
+              onChange={(categoria) => onChange({ ...finish, categoria })}
+              placeholder={t("Selecionar categoria...")}
+              searchPlaceholder={t("Buscar categoria pelo nome...")}
+              options={(Object.keys(FINISH_CATEGORY_LABELS) as Array<keyof typeof FINISH_CATEGORY_LABELS>).map((value) => ({
+                value,
+                label: t(FINISH_CATEGORY_LABELS[value]!),
+              }))}
+            />
+          </FieldShell>
+          <SelectField
+            label={t("Unidade de Cobrança / Cálculo")}
+            value={finish.unidade_calculo}
+            onChange={(unidade_calculo) => onChange({ ...finish, unidade_calculo })}
+            options={[
+              { value: "m2", label: t("Metro Quadrado (m²)") },
+              { value: "metro_linear", label: t("Metro Linear (m)") },
+              { value: "folha", label: t("Por Folha de Máquina") },
+              { value: "unidade", label: t("Por Unidade (un)") },
+              { value: "par", label: t("Por Par") },
+              { value: "hora", label: t("Por Hora (h)") },
+              { value: "fixo", label: t("Valor Fixo / Job") },
+            ]}
+          />
+          <SelectField
+            label={t("Aplicação")}
+            value={finish.tipo_aplicacao}
+            onChange={(tipo_aplicacao) => onChange({ ...finish, tipo_aplicacao })}
+            options={[
+              { value: "grafico", label: t("Gráfica Rápida / Offset") },
+              { value: "comunicacao_visual", label: t("Comunicação Visual / Fachadas") },
+              { value: "embalagem", label: t("Embalagens / Corte e Vinco") },
+              { value: "ambas", label: t("Híbrido (Gráfica & CV)") },
+            ]}
+          />
+          <SelectField
+            label={t("Escala de Tiragem Recomendada")}
+            value={finish.escala_tiragem}
+            onChange={(val) =>
+              onChange({ ...finish, escala_tiragem: val as FinishRecord["escala_tiragem"] })
+            }
+            options={[
+              { value: "ambas", label: t("Ambas (Pequena e Grande)") },
+              { value: "pequena", label: t("Pequena Tiragem / Sob Demanda") },
+              { value: "grande", label: t("Grande Tiragem / Industrial") },
+            ]}
+          />
+        </div>
+      </SectionCard>
+
+      <SectionCard>
+        <FieldGroupLabel label={t("Parâmetros de Produção, Setup & Custos")} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <CurrencyField
+            label={`${t("Custo Insumo")} / ${finish.unidade_calculo}`}
+            value={finish.custo_insumo_unitario}
+            step={0.1}
+            onValueChange={(v) => onChange({ ...finish, custo_insumo_unitario: v })}
+          />
+          <NumericField
+            label={t("Setup / Preparo (min)")}
+            value={finish.tempo_setup_min}
+            min={0}
+            onValueChange={(v) => onChange({ ...finish, tempo_setup_min: v })}
+          />
+          <NumericField
+            label={t("Velocidade / Hora")}
+            value={finish.velocidade_hora}
+            min={0}
+            onValueChange={(v) => onChange({ ...finish, velocidade_hora: v })}
+          />
+          <CurrencyField
+            label={t("Custo-Hora RKW (R$/h)")}
+            hint={finish.maquina_id ? t("Sincronizado c/ máquina") : undefined}
+            value={finish.custo_hora_rkw}
+            step={1}
+            onValueChange={(v) => onChange({ ...finish, custo_hora_rkw: v })}
+          />
+          <PercentField
+            label={t("Quebra Variável")}
+            step={0.5}
+            value={finish.quebra_variavel_pct}
+            onValueChange={(v) => onChange({ ...finish, quebra_variavel_pct: v })}
+          />
+          <div
+            className="flex flex-col justify-center rounded-lg border px-3 py-2"
+            style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border)" }}
+          >
+            <span className="text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
+              {t("Simulação")} (100 {finish.unidade_calculo})
+            </span>
+            <span className="font-mono text-xs font-bold tabular-nums" style={{ color: "var(--crm-accent)" }}>
+              {formatBRL(simCustoExemplo)}
+            </span>
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard>
+        <FieldGroupLabel label={t("Vínculo Operacional & Fórmula de Cálculo")} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <FieldShell label={t("Máquina Vinculada (Puxa Custo-Hora RKW)")}>
+            <SearchableSelect
+              value={finish.maquina_id ?? ""}
+              onChange={(val) => {
+                const linked = val ? machines.find((m) => m.id === val) : undefined;
+                onChange({
+                  ...finish,
+                  maquina_id: val || null,
+                  custo_hora_rkw: linked ? linked.custo_hora_rkw_efetivo : finish.custo_hora_rkw,
+                });
+              }}
+              allowClear
+              clearLabel={t("Nenhuma / Manual / Bancada")}
+              placeholder={t("Selecionar máquina vinculada...")}
+              searchPlaceholder={t("Buscar máquina pelo nome...")}
+              options={machines.map((m) => ({
+                value: m.id,
+                label: m.nome,
+                group: t(getMachineFamilyMeta(m.categoria).label),
+                rightText: `${formatBRL(m.custo_hora_rkw_efetivo)}/h`,
+              }))}
+            />
+          </FieldShell>
+          <FieldShell label={t("Fórmula Configurável (AST)")}>
+            <SearchableSelect
+              value={finish.formula_id ?? ""}
+              onChange={(val) => onChange({ ...finish, formula_id: val || null })}
+              allowClear
+              clearLabel={t("Padrão da Unidade de Cálculo")}
+              placeholder={t("Selecionar fórmula...")}
+              searchPlaceholder={t("Buscar fórmula pelo nome ou código...")}
+              options={formulas.map((f) => ({
+                value: f.id,
+                label: `${f.codigo} — ${f.nome}`,
+              }))}
+            />
+          </FieldShell>
+        </div>
+
+        {(finish.categoria === "corte_dobra_vinco" || finish.categoria === "embalagem_montagem") && (
+          <>
+            <FieldGroupLabel label={t("Parâmetros de Faca & Matriz")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <CurrencyField
+                label={t("Custo Médio Faca / Matriz")}
+                value={getNum(params, "custo_faca_padrao", 180)}
+                step={10}
+                onValueChange={(v) => setParam("custo_faca_padrao", v)}
+              />
+              <div className="flex items-end">
+                <CheckboxField
+                  label={t("Cobra Faca Separada na Proposta")}
+                  checked={getBool(params, "cobra_faca_separada", true)}
+                  onChange={(c) => setParam("cobra_faca_separada", c)}
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        {finish.categoria === "ilhos" && (
+          <>
+            <FieldGroupLabel label={t("Regra Automática de Ilhós")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <NumericField
+                label={t("Espaçamento Padrão (cm)")}
+                value={getNum(params, "espacamento_cm", 25)}
+                min={5}
+                onValueChange={(v) => setParam("espacamento_cm", v)}
+              />
+              <TextField
+                label={t("Bitola / Material")}
+                value={getStr(params, "material_ilhos", "Nº 0 Latão Niquelado")}
+                onChange={(v) => setParam("material_ilhos", v)}
+              />
+            </div>
+          </>
+        )}
+
+        {finish.categoria === "acabamento_lona" && (
+          <>
+            <FieldGroupLabel label={t("Regra de Bainha / Solda Eletrônica")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <NumericField
+                label={t("Largura Bainha / Reforço (cm)")}
+                value={getNum(params, "largura_bainha_cm", 3)}
+                min={0}
+                step={0.5}
+                onValueChange={(v) => setParam("largura_bainha_cm", v)}
+              />
+              <CheckboxField
+                label={t("Inclui Corda / Bastão Interno")}
+                checked={getBool(params, "inclui_corda", false)}
+                onChange={(c) => setParam("inclui_corda", c)}
+              />
+            </div>
+          </>
+        )}
+
+        {finish.categoria === "fachada_letra" && (
+          <>
+            <FieldGroupLabel label={t("Composição de Letras-Caixa & LED")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField
+                label={t("Altura Lateral Padrão (cm)")}
+                value={getNum(params, "altura_lateral_cm", 5)}
+                min={1}
+                onValueChange={(v) => setParam("altura_lateral_cm", v)}
+              />
+              <NumericField
+                label={t("LEDs por Metro Linear")}
+                value={getNum(params, "leds_por_metro", 12)}
+                min={0}
+                onValueChange={(v) => setParam("leds_por_metro", v)}
+              />
+              <CurrencyField
+                label={t("Custo Fonte Chaveada")}
+                value={getNum(params, "custo_fonte_padrao", 95)}
+                onValueChange={(v) => setParam("custo_fonte_padrao", v)}
+              />
+            </div>
+          </>
+        )}
+
+        {finish.categoria === "instalacao_cv" && (
+          <>
+            <FieldGroupLabel label={t("Parâmetros de Instalação em Campo")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField
+                label={t("Equipe Mínima (Pessoas)")}
+                value={getNum(params, "equipe_pessoas", 2)}
+                integer
+                min={1}
+                onValueChange={(v) => setParam("equipe_pessoas", v)}
+              />
+              <CurrencyField
+                label={t("Taxa Deslocamento / Km")}
+                value={getNum(params, "deslocamento_km", 3.2)}
+                step={0.1}
+                onValueChange={(v) => setParam("deslocamento_km", v)}
+              />
+              <CurrencyField
+                label={t("Adicional Andaime / Munck")}
+                value={getNum(params, "adicional_andaime", 250)}
+                step={10}
+                onValueChange={(v) => setParam("adicional_andaime", v)}
+              />
+            </div>
+          </>
+        )}
+      </SectionCard>
+
+      <FichaActions
+        isNew={finish.isNew}
+        saving={saving}
+        onSave={onSave}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+      />
+    </div>
+  );
+}

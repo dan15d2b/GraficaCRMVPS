@@ -1,0 +1,806 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import Link from "next/link";
+import { ArrowUpRight, Calculator, RefreshCw } from "lucide-react";
+import { SearchableSelect } from "@/components/metrikgraf/ui/SearchableSelect";
+import { useT } from "@/hooks/i18n/useT";
+import {
+  calcularDepreciacaoHora,
+  MACHINE_FAMILIES,
+  resolveMachineFamily,
+  type MachineFamilyId,
+} from "@/lib/metrikgraf/catalog/categories";
+import { formatBRL, formatNumberBR } from "@/lib/metrikgraf/format";
+import {
+  CheckboxField,
+  CurrencyField,
+  FichaActions,
+  FichaHeader,
+  FieldGroupLabel,
+  FieldShell,
+  NumericField,
+  PercentField,
+  PresetImportBar,
+  SectionCard,
+  SelectField,
+  TextField,
+} from "./CadastrosShared";
+import {
+  createMachineDefaultsForFamily,
+  FAMILY_COLORS,
+  type CentroCustoRkwOption,
+  type MachineRecord,
+  type PresetCatalogItem,
+} from "./types";
+
+const CORES_COMUNS = ["1x0", "1x1", "2x0", "4x0", "4x4", "5x0", "6x6", "CMYK", "sem_impressao"];
+
+function getNum(obj: Record<string, unknown>, key: string, fallback = 0): number {
+  const v = obj[key];
+  return typeof v === "number" && Number.isFinite(v) ? v : Number(v ?? fallback) || fallback;
+}
+
+function getStr(obj: Record<string, unknown>, key: string, fallback = ""): string {
+  const v = obj[key];
+  return v !== undefined && v !== null ? String(v) : fallback;
+}
+
+function getBool(obj: Record<string, unknown>, key: string, fallback = false): boolean {
+  const v = obj[key];
+  return typeof v === "boolean" ? v : fallback;
+}
+
+export function FichaMaquina({
+  machine,
+  presets,
+  centrosRkw,
+  saving,
+  onChange,
+  onSave,
+  onDuplicate,
+  onDelete,
+  onImportPreset,
+  onOpenPresetModal,
+}: {
+  machine: MachineRecord;
+  presets: PresetCatalogItem[];
+  centrosRkw: CentroCustoRkwOption[];
+  saving: boolean;
+  onChange: (next: MachineRecord) => void;
+  onSave: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onImportPreset: (preset: PresetCatalogItem) => void;
+  onOpenPresetModal: () => void;
+}) {
+  const t = useT();
+  const familia = resolveMachineFamily(machine.categoria);
+  const familyMeta = MACHINE_FAMILIES.find((f) => f.id === familia)!;
+  const badgeColor = FAMILY_COLORS[familia] ?? "var(--crm-accent)";
+  const params = (machine.parametros_especificos_json ?? {}) as Record<string, unknown>;
+  const insumo = (machine.custo_insumo_json ?? {}) as Record<string, unknown>;
+  const [newModo, setNewModo] = useState("");
+
+  const setParam = (key: string, val: unknown) => {
+    onChange({
+      ...machine,
+      parametros_especificos_json: { ...params, [key]: val },
+    });
+  };
+
+  const setInsumo = (key: string, val: unknown) => {
+    onChange({
+      ...machine,
+      custo_insumo_json: { ...insumo, [key]: val },
+    });
+  };
+
+  const handleCategoryChange = (nextFam: MachineFamilyId) => {
+    const template = createMachineDefaultsForFamily(nextFam);
+    onChange({
+      ...machine,
+      categoria: nextFam,
+      tipo_alimentacao: template.tipo_alimentacao,
+      unidade_velocidade: template.unidade_velocidade,
+      cores_suportadas_json: template.cores_suportadas_json,
+      modos_impressao_json: template.modos_impressao_json,
+      custo_insumo_json: template.custo_insumo_json,
+      parametros_especificos_json: template.parametros_especificos_json,
+    });
+  };
+
+  const depCalculada = useMemo(
+    () =>
+      calcularDepreciacaoHora(
+        machine.valor_equipamento,
+        machine.valor_residual,
+        machine.vida_util_meses,
+        machine.horas_mes_referencia
+      ),
+    [
+      machine.valor_equipamento,
+      machine.valor_residual,
+      machine.vida_util_meses,
+      machine.horas_mes_referencia,
+    ]
+  );
+
+  const manchaW = Math.max(0, machine.formato_max_w_mm - 2 * machine.margem_lateral_mm);
+  const manchaH = Math.max(0, machine.formato_max_h_mm - (machine.pinca_mm + machine.contrapinca_mm));
+  const bannerArr = Array.isArray(params.formato_banner_mm)
+    ? (params.formato_banner_mm as number[])
+    : [machine.formato_max_w_mm || 330, 660];
+
+  const toggleCor = (cor: string) => {
+    const exists = machine.cores_suportadas_json.includes(cor);
+    onChange({
+      ...machine,
+      cores_suportadas_json: exists
+        ? machine.cores_suportadas_json.filter((c) => c !== cor)
+        : [...machine.cores_suportadas_json, cor],
+    });
+  };
+
+  const addModo = () => {
+    const clean = newModo.trim();
+    if (!clean || machine.modos_impressao_json.includes(clean)) return;
+    onChange({
+      ...machine,
+      modos_impressao_json: [...machine.modos_impressao_json, clean],
+    });
+    setNewModo("");
+  };
+
+  const insumoTipo = getStr(insumo, "tipo", "");
+  const eficienciaPct = Math.round(machine.fator_eficiencia * 100);
+  const baseCliqueVal = getStr(params, "base_clique", "folha_maquina");
+
+  return (
+    <div className="space-y-5">
+      <FichaHeader
+        title={t("Ficha Técnica Dinâmica (Por Categoria)")}
+        categoryLabel={t(familyMeta.label)}
+        badgeColor={badgeColor}
+        isNew={machine.isNew}
+        presetCode={machine.preset_origem_codigo}
+        ativo={machine.ativo}
+        onToggleAtivo={() => onChange({ ...machine, ativo: !machine.ativo })}
+      />
+
+      <PresetImportBar
+        presets={presets}
+        activeFamilia={familia}
+        currentCodigo={machine.preset_origem_codigo}
+        onSelectPreset={onImportPreset}
+        onOpenModal={onOpenPresetModal}
+      />
+
+      <SectionCard>
+        <FieldGroupLabel label={t("Identificação & Categoria do Equipamento")} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <TextField
+            label={t("Nome da Máquina / Equipamento")}
+            value={machine.nome}
+            onChange={(nome) => onChange({ ...machine, nome })}
+            colSpan={2}
+          />
+          <SelectField
+            label={t("Categoria (Altera Campos Técnicos)")}
+            value={familia}
+            onChange={(val) => handleCategoryChange(val as MachineFamilyId)}
+            options={MACHINE_FAMILIES.map((f) => ({ value: f.id, label: t(f.label) }))}
+          />
+          <SelectField
+            label={t("Tipo de Alimentação")}
+            value={machine.tipo_alimentacao}
+            onChange={(val) =>
+              onChange({
+                ...machine,
+                tipo_alimentacao: val as MachineRecord["tipo_alimentacao"],
+              })
+            }
+            options={[
+              { value: "folha_plana", label: t("Folha Plana") },
+              { value: "bobina_rolo", label: t("Bobina / Rolo Contínuo") },
+              { value: "mesa_rigida", label: t("Mesa Rígida / Plana") },
+              { value: "corte_cnc", label: t("Mesa CNC / Laser") },
+            ]}
+          />
+          <TextField
+            label={t("Fabricante")}
+            value={machine.fabricante ?? ""}
+            onChange={(fabricante) => onChange({ ...machine, fabricante })}
+            placeholder={t("Ex.: Heidelberg, Xerox, Mimaki")}
+          />
+          <TextField
+            label={t("Modelo / Série")}
+            value={machine.modelo ?? ""}
+            onChange={(modelo) => onChange({ ...machine, modelo })}
+            placeholder={t("Ex.: Versant 180, SM 52")}
+          />
+        </div>
+      </SectionCard>
+
+      <SectionCard>
+        {familia === "offset" && (
+          <>
+            <FieldGroupLabel
+              label={t("Especificações Offset (Folha, Pinça & Mancha)")}
+              badge={`${t("Mancha:")} ${formatNumberBR(manchaW, 0, 1)}×${formatNumberBR(manchaH, 0, 1)} mm`}
+            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Formato Máx. W (mm)")} value={machine.formato_max_w_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_w_mm: v })} />
+              <NumericField label={t("Formato Máx. H (mm)")} value={machine.formato_max_h_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_h_mm: v })} />
+              <NumericField label={t("Pinça (mm)")} value={machine.pinca_mm} min={0} step={0.5} onValueChange={(v) => onChange({ ...machine, pinca_mm: v })} />
+              <NumericField label={t("Formato Mín. W (mm)")} value={machine.formato_min_w_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_min_w_mm: v })} />
+              <NumericField label={t("Formato Mín. H (mm)")} value={machine.formato_min_h_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_min_h_mm: v })} />
+              <NumericField label={t("Contrapinça (mm)")} value={machine.contrapinca_mm} min={0} step={0.5} onValueChange={(v) => onChange({ ...machine, contrapinca_mm: v })} />
+              <NumericField label={t("Margem Lat. (mm)")} value={machine.margem_lateral_mm} min={0} step={0.5} onValueChange={(v) => onChange({ ...machine, margem_lateral_mm: v })} />
+              <NumericField label={t("Gramatura Mín. (g)")} value={getNum(params, "gramatura_min_g", 40)} min={0} onValueChange={(v) => setParam("gramatura_min_g", v)} />
+              <NumericField label={t("Gramatura Máx. (g)")} value={getNum(params, "gramatura_max_g", 400)} min={0} onValueChange={(v) => setParam("gramatura_max_g", v)} />
+              <NumericField label={t("Nº Cores / Torres")} value={getNum(params, "numero_torres", 4)} integer min={1} max={12} onValueChange={(v) => setParam("numero_torres", v)} />
+              <NumericField label={t("Tempo Lavagem (min)")} value={getNum(params, "tempo_lavagem_min", 10)} min={0} onValueChange={(v) => setParam("tempo_lavagem_min", v)} />
+            </div>
+
+            <FieldGroupLabel label={t("Insumos Offset (Chapas & Tinta)")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <CurrencyField label={t("Custo Chapa CTP / un")} value={getNum(insumo, "custo_chapa_un", 18)} step={0.5} onValueChange={(v) => setInsumo("custo_chapa_un", v)} />
+              <CurrencyField label={t("Custo Tinta / kg")} value={getNum(insumo, "custo_tinta_kg", 68)} step={0.5} onValueChange={(v) => setInsumo("custo_tinta_kg", v)} />
+            </div>
+          </>
+        )}
+
+        {familia === "digital_folha" && (
+          <>
+            <FieldGroupLabel
+              label={t("Digital Folha (Formatos, Banner, Pinça & Gramatura)")}
+              badge={`${t("Mancha:")} ${formatNumberBR(manchaW, 0, 1)}×${formatNumberBR(manchaH, 0, 1)} mm`}
+            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Formato Máx. W (mm)")} value={machine.formato_max_w_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_w_mm: v })} />
+              <NumericField label={t("Formato Máx. H (mm)")} value={machine.formato_max_h_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_h_mm: v })} />
+              <NumericField label={t("Pinça (mm)")} value={machine.pinca_mm} min={0} step={0.5} onValueChange={(v) => onChange({ ...machine, pinca_mm: v })} />
+              <NumericField label={t("Banner W (mm)")} value={Number(bannerArr[0] ?? 330)} min={0} onValueChange={(v) => setParam("formato_banner_mm", [v, Number(bannerArr[1] ?? 660)])} />
+              <NumericField label={t("Banner H (mm)")} value={Number(bannerArr[1] ?? 660)} min={0} onValueChange={(v) => setParam("formato_banner_mm", [Number(bannerArr[0] ?? 330), v])} />
+              <NumericField label={t("Contrapinça / Lat. (mm)")} value={machine.margem_lateral_mm} min={0} step={0.5} onValueChange={(v) => onChange({ ...machine, contrapinca_mm: v, margem_lateral_mm: v })} />
+              <NumericField label={t("Gramatura Mín. (g)")} value={getNum(params, "gramatura_min_g", 52)} min={0} onValueChange={(v) => setParam("gramatura_min_g", v)} />
+              <NumericField label={t("Gramatura Máx. (g)")} value={getNum(params, "gramatura_max_g", 360)} min={0} onValueChange={(v) => setParam("gramatura_max_g", v)} />
+              <div className="flex items-end">
+                <CheckboxField
+                  label={t("Duplex Automático")}
+                  checked={getBool(params, "duplex_auto", machine.modos_impressao_json.includes("duplex_auto"))}
+                  onChange={(checked) => setParam("duplex_auto", checked)}
+                />
+              </div>
+            </div>
+
+            <FieldGroupLabel
+              label={t("Tabela de Cliques Digital (R$ / Clique)")}
+              badge={
+                baseCliqueVal === "equivalente_a4"
+                  ? t("Base A4 (SRA3/A3 = 2 cliques)")
+                  : baseCliqueVal === "duplo_banner"
+                    ? t("Base Folha (Banner >488mm = 2 cliques)")
+                    : t("Base Folha Máquina (SRA3/A3 = 1 clique)")
+              }
+            />
+            <div className="mb-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <SelectField
+                label={t("Base de Cobrança do Clique (A4 vs A3/SRA3)")}
+                value={baseCliqueVal}
+                onChange={(v) => setParam("base_clique", v)}
+                hint={t("Define como o motor multiplica folhas × cliques")}
+                options={[
+                  {
+                    value: "folha_maquina",
+                    label: t("Por Face na Folha de Máquina (SRA3/A3 = 1 clique)"),
+                  },
+                  {
+                    value: "equivalente_a4",
+                    label: t("Equivalente A4 (A3/SRA3 = 2 cliques por face)"),
+                  },
+                  {
+                    value: "duplo_banner",
+                    label: t("SRA3 = 1 clique • Banner (>488mm) = 2 cliques"),
+                  },
+                ]}
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <CurrencyField label={t("Clique P&B (1×0)")} hint={t("R$ / clique")} value={getNum(insumo, "pb", 0.06)} step={0.01} onValueChange={(v) => setInsumo("pb", v)} />
+              <CurrencyField label={t("Cor Traço")} hint={t("R$ / clique")} value={getNum(insumo, "cor_traco", 0.18)} step={0.01} onValueChange={(v) => setInsumo("cor_traco", v)} />
+              <CurrencyField label={t("Cor Média")} hint={t("R$ / clique")} value={getNum(insumo, "cor_media", 0.28)} step={0.01} onValueChange={(v) => setInsumo("cor_media", v)} />
+              <CurrencyField label={t("Cor Pesada")} hint={t("R$ / clique")} value={getNum(insumo, "cor_pesada", 0.42)} step={0.01} onValueChange={(v) => setInsumo("cor_pesada", v)} />
+              <CurrencyField label={t("Cor Chapado")} hint={t("R$ / clique")} value={getNum(insumo, "cor_chapado", 0.55)} step={0.01} onValueChange={(v) => setInsumo("cor_chapado", v)} />
+            </div>
+          </>
+        )}
+
+        {familia === "grande_formato" && (
+          <>
+            <FieldGroupLabel label={t("Grande Formato (Boca Útil, Tinta & Passadas)")} badge={`${t("Boca Útil:")} ${formatNumberBR(manchaW, 0, 1)} mm`} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Boca Útil Máx. W (mm)")} value={machine.formato_max_w_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_w_mm: v })} />
+              <NumericField label={t("Comprimento / Mesa H (mm)")} value={machine.formato_max_h_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_h_mm: v })} />
+              <NumericField label={t("Margem Lateral (mm)")} value={machine.margem_lateral_mm} min={0} onValueChange={(v) => onChange({ ...machine, margem_lateral_mm: v })} />
+              <SelectField
+                label={t("Tecnologia / Tipo de Tinta")}
+                value={getStr(params, "tipo_tinta", "Eco-Solvente")}
+                onChange={(v) => setParam("tipo_tinta", v)}
+                options={[
+                  { value: "Eco-Solvente", label: "Eco-Solvente" },
+                  { value: "UV LED", label: "UV LED (Rolo/Flatbed)" },
+                  { value: "Látex Base Água", label: t("Látex Base Água") },
+                  { value: "Solvente Pesado", label: "Solvente" },
+                  { value: "Sublimação", label: t("Sublimação") },
+                  { value: "DTF Têxtil", label: t("DTF Têxtil") },
+                  { value: "DTF UV", label: "DTF UV" },
+                ]}
+              />
+              <NumericField label={t("Espessura Máx. (mm)")} value={getNum(params, "espessura_max_mm", 2)} min={0} step={0.5} onValueChange={(v) => setParam("espessura_max_mm", v)} />
+              <NumericField label={t("Kerf / Alívio (mm)")} value={machine.kerf_mm} min={0} step={0.1} onValueChange={(v) => onChange({ ...machine, kerf_mm: v })} />
+            </div>
+            <CheckboxField
+              label={t("Possui Recorte de Contorno Integrado (Print & Cut)")}
+              checked={getBool(params, "recorte_integrado", false)}
+              onChange={(checked) => setParam("recorte_integrado", checked)}
+            />
+
+            <FieldGroupLabel label={t("Consumo de Tinta & Insumos (R$ / m²)")} />
+            {insumoTipo === "dtf_textil_m2" ? (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <CurrencyField label={t("Tinta DTF / m²")} value={getNum(insumo, "tinta_m2", 5.7)} step={0.1} onValueChange={(v) => setInsumo("tinta_m2", v)} />
+                <CurrencyField label={t("Pó Poliamida / m²")} value={getNum(insumo, "po_poliamida_m2", 2.88)} step={0.1} onValueChange={(v) => setInsumo("po_poliamida_m2", v)} />
+              </div>
+            ) : insumoTipo === "dtf_uv_m2" ? (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <CurrencyField label={t("Tinta UV DTF / m²")} value={getNum(insumo, "tinta_uv_m2", 9.9)} step={0.1} onValueChange={(v) => setInsumo("tinta_uv_m2", v)} />
+                <CurrencyField label={t("Filme B / m²")} value={getNum(insumo, "filme_b_m2", 6.5)} step={0.1} onValueChange={(v) => setInsumo("filme_b_m2", v)} />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <CurrencyField label={t("Custo Tinta Médio / m²")} value={getNum(insumo, "custo_m2_medio", 4.8)} step={0.1} onValueChange={(v) => setInsumo("custo_m2_medio", v)} />
+                <CurrencyField label={t("Adicional Tinta Branca / m²")} value={getNum(insumo, "adicional_branco_m2", 0)} step={0.1} onValueChange={(v) => setInsumo("adicional_branco_m2", v)} />
+              </div>
+            )}
+          </>
+        )}
+
+        {familia === "plotter_recorte" && (
+          <>
+            <FieldGroupLabel label={t("Plotter de Recorte (Boca, Roletes & Sensor ARMS)")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Boca Útil Máx. (mm)")} value={machine.formato_max_w_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_w_mm: v })} />
+              <NumericField label={t("Margem Roletes (mm)")} value={machine.margem_lateral_mm} min={0} onValueChange={(v) => onChange({ ...machine, margem_lateral_mm: v })} />
+              <NumericField label={t("Kerf Lâmina (mm)")} value={machine.kerf_mm} min={0} step={0.05} onValueChange={(v) => onChange({ ...machine, kerf_mm: v })} />
+              <NumericField label={t("Velocidade Corte (mm/s)")} value={getNum(params, "velocidade_corte_mms", 800)} min={0} onValueChange={(v) => setParam("velocidade_corte_mms", v)} />
+              <CurrencyField label={t("Desgaste Lâmina (R$/h)")} value={getNum(insumo, "custo_hora", 1.2)} step={0.1} onValueChange={(v) => setInsumo("custo_hora", v)} />
+              <div className="flex items-end">
+                <CheckboxField
+                  label={t("Sensor Óptico (ARMS)")}
+                  checked={getBool(params, "sensor_optico", true)}
+                  onChange={(checked) => setParam("sensor_optico", checked)}
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        {familia === "laminadora" && (
+          <>
+            <FieldGroupLabel label={t("Laminadora (Boca, Aquecimento & Filme)")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Boca Útil (mm)")} value={machine.formato_max_w_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_w_mm: v })} />
+              <NumericField label={t("Margem Lateral (mm)")} value={machine.margem_lateral_mm} min={0} onValueChange={(v) => onChange({ ...machine, margem_lateral_mm: v })} />
+              <SelectField
+                label={t("Tipo de Laminação")}
+                value={getStr(params, "tipo_laminacao", "BOPP Quente / Fria")}
+                onChange={(v) => setParam("tipo_laminacao", v)}
+                options={[
+                  { value: "BOPP Quente / Fria", label: t("BOPP Quente / Fria") },
+                  { value: "Laminação Fria CV", label: t("Laminação Fria CV") },
+                  { value: "BOPP + Hot Stamping", label: "BOPP + Hot Stamping" },
+                ]}
+              />
+              <NumericField label={t("Temperatura Operação (°C)")} value={getNum(params, "temperatura_c", 115)} min={0} onValueChange={(v) => setParam("temperatura_c", v)} />
+              <NumericField label={t("Consumo Filme (m²/m²)")} value={getNum(params, "consumo_filme_m2", 1.05)} min={1} step={0.01} onValueChange={(v) => setParam("consumo_filme_m2", v)} />
+              <CurrencyField label={t("Energia / Setup (R$/h)")} value={getNum(insumo, "custo_hora", 1.8)} step={0.1} onValueChange={(v) => setInsumo("custo_hora", v)} />
+            </div>
+          </>
+        )}
+
+        {familia === "guilhotina_dobradeira" && (
+          <>
+            <FieldGroupLabel label={t("Guilhotina & Dobradeira (Boca, Pilha & Bolsas)")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Boca de Corte (mm)")} value={machine.formato_max_w_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_w_mm: v })} />
+              <NumericField label={t("Profundidade Mesa (mm)")} value={machine.formato_max_h_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_h_mm: v })} />
+              <NumericField label={t("Altura Máx. Pilha (mm)")} value={getNum(params, "altura_pilha_mm", 120)} min={0} onValueChange={(v) => setParam("altura_pilha_mm", v)} />
+              <NumericField label={t("Nº Bolsas / Dobras")} value={getNum(params, "numero_bolsas_dobra", 0)} integer min={0} max={12} onValueChange={(v) => setParam("numero_bolsas_dobra", v)} />
+              <CurrencyField label={t("Afiação / Lâmina (R$/h)")} value={getNum(insumo, "custo_hora", 1.1)} step={0.1} onValueChange={(v) => setInsumo("custo_hora", v)} />
+              <div className="flex items-end">
+                <CheckboxField
+                  label={t("Programação CNC")}
+                  checked={getBool(params, "programacao_cnc", true)}
+                  onChange={(checked) => setParam("programacao_cnc", checked)}
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        {familia === "router_cnc" && (
+          <>
+            <FieldGroupLabel
+              label={t("Router CNC (Mesa X×Y, Eixo Z, Fresa & Alívio Aspire)")}
+              badge={`${t("Área Útil:")} ${formatNumberBR(manchaW, 0, 1)}×${formatNumberBR(Math.max(0, machine.formato_max_h_mm - 2 * machine.margem_lateral_mm), 0, 1)} mm`}
+            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Mesa Útil X (mm)")} value={machine.formato_max_w_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_w_mm: v })} />
+              <NumericField label={t("Mesa Útil Y (mm)")} value={machine.formato_max_h_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_h_mm: v })} />
+              <NumericField label={t("Diâmetro Fresa / Kerf (mm)")} value={machine.kerf_mm} min={0} step={0.5} onValueChange={(v) => onChange({ ...machine, kerf_mm: v })} />
+              <NumericField label={t("Espessura Máx. (mm)")} value={getNum(params, "espessura_max_mm", 40)} min={0} onValueChange={(v) => setParam("espessura_max_mm", v)} />
+              <NumericField label={t("Curso Eixo Z (mm)")} value={getNum(params, "curso_z_mm", 180)} min={0} onValueChange={(v) => setParam("curso_z_mm", v)} />
+              <NumericField label={t("Margem Borda Mesa (mm)")} value={machine.margem_lateral_mm} min={0} onValueChange={(v) => onChange({ ...machine, margem_lateral_mm: v })} />
+              <NumericField label={t("Avanço Padrão (mm/min)")} value={getNum(params, "avanco_mm_min", 4500)} min={0} onValueChange={(v) => setParam("avanco_mm_min", v)} />
+              <SelectField
+                label={t("Fixação da Chapa na Mesa")}
+                value={getStr(params, "fixacao_mesa", "Grampo / Sem Sucção (Alívio Aspire)")}
+                onChange={(v) => setParam("fixacao_mesa", v)}
+                options={[
+                  { value: "Grampo / Sem Sucção (Alívio Aspire)", label: t("Grampo / Sem Sucção (Exige Alívio)") },
+                  { value: "Mesa de Vácuo (Sucção)", label: t("Mesa de Vácuo (Sucção)") },
+                  { value: "Híbrida Vácuo + Grampo", label: t("Híbrida Vácuo + Grampo") },
+                ]}
+              />
+              <CurrencyField label={t("Custo Spindle / Fresa (R$/h)")} value={getNum(insumo, "custo_hora", 6.5)} step={0.5} onValueChange={(v) => setInsumo("custo_hora", v)} />
+            </div>
+          </>
+        )}
+
+        {familia === "laser" && (
+          <>
+            <FieldGroupLabel label={t("Laser CO2 / Fibra (Área, Potência & Feixe)")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Área Útil X (mm)")} value={machine.formato_max_w_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_w_mm: v })} />
+              <NumericField label={t("Área Útil Y (mm)")} value={machine.formato_max_h_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_h_mm: v })} />
+              <SelectField
+                label={t("Fonte Laser")}
+                value={getStr(params, "tipo_laser", "CO2")}
+                onChange={(v) => setParam("tipo_laser", v)}
+                options={[
+                  { value: "CO2", label: t("CO2 (Acrílico / MDF / Couro)") },
+                  { value: "Fibra", label: t("Fibra Óptica (Metais)") },
+                  { value: "UV Galvo", label: t("UV Galvo (Marcação)") },
+                ]}
+              />
+              <NumericField label={t("Potência (Watts)")} value={getNum(params, "potencia_w", 150)} min={0} onValueChange={(v) => setParam("potencia_w", v)} />
+              <NumericField label={t("Kerf do Feixe (mm)")} value={machine.kerf_mm} min={0} step={0.05} onValueChange={(v) => onChange({ ...machine, kerf_mm: v })} />
+              <NumericField label={t("Espessura Máx. (mm)")} value={getNum(params, "espessura_max_mm", 20)} min={0} onValueChange={(v) => setParam("espessura_max_mm", v)} />
+              <NumericField label={t("Vel. Gravação (mm/s)")} value={getNum(params, "velocidade_gravacao_mms", 400)} min={0} onValueChange={(v) => setParam("velocidade_gravacao_mms", v)} />
+              <NumericField label={t("Margem Lateral (mm)")} value={machine.margem_lateral_mm} min={0} onValueChange={(v) => onChange({ ...machine, margem_lateral_mm: v })} />
+              <CurrencyField label={t("Desgaste Tubo / Óptica (R$/h)")} value={getNum(insumo, "custo_hora", 4.8)} step={0.2} onValueChange={(v) => setInsumo("custo_hora", v)} />
+            </div>
+          </>
+        )}
+
+        {familia === "acabamento_equip" && (
+          <>
+            <FieldGroupLabel label={t("Equipamento de Acabamento & Corte/Vinco")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <TextField
+                label={t("Subtipo do Equipamento")}
+                value={getStr(params, "subtipo_equipamento", "Corte e Vinco / Acabamento")}
+                onChange={(v) => setParam("subtipo_equipamento", v)}
+                colSpan={2}
+              />
+              <div className="flex items-end">
+                <CheckboxField
+                  label={t("Exige Faca / Matriz")}
+                  checked={getBool(params, "exige_matriz_faca", false)}
+                  onChange={(checked) => setParam("exige_matriz_faca", checked)}
+                />
+              </div>
+              <NumericField label={t("Formato Máx. W (mm)")} value={machine.formato_max_w_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_w_mm: v })} />
+              <NumericField label={t("Formato Máx. H (mm)")} value={machine.formato_max_h_mm} min={0} onValueChange={(v) => onChange({ ...machine, formato_max_h_mm: v })} />
+              <NumericField label={t("Margem / Pinça (mm)")} value={machine.margem_lateral_mm} min={0} onValueChange={(v) => onChange({ ...machine, margem_lateral_mm: v })} />
+              <CurrencyField
+                label={
+                  insumoTipo === "matriz_faca"
+                    ? t("Custo Faca Média")
+                    : insumoTipo === "verniz_uv_m2"
+                      ? t("Custo Verniz UV (R$/m²)")
+                      : insumoTipo === "cola_hotmelt" || insumoTipo === "cola_pur"
+                        ? t("Cola por Unidade")
+                        : t("Insumo / Ferramenta")
+                }
+                value={getNum(
+                  insumo,
+                  insumoTipo === "matriz_faca"
+                    ? "custo_faca_media"
+                    : insumoTipo === "verniz_uv_m2"
+                      ? "custo_m2"
+                      : insumoTipo === "cola_hotmelt" || insumoTipo === "cola_pur"
+                        ? "custo_un_est"
+                        : "custo_hora",
+                  2
+                )}
+                step={0.1}
+                onValueChange={(v) => {
+                  const k =
+                    insumoTipo === "matriz_faca"
+                      ? "custo_faca_media"
+                      : insumoTipo === "verniz_uv_m2"
+                        ? "custo_m2"
+                        : insumoTipo === "cola_hotmelt" || insumoTipo === "cola_pur"
+                          ? "custo_un_est"
+                          : "custo_hora";
+                  setInsumo(k, v);
+                }}
+              />
+            </div>
+          </>
+        )}
+      </SectionCard>
+
+      <SectionCard>
+        <FieldGroupLabel label={t("Cores & Modos de Operação Suportados")} />
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {CORES_COMUNS.map((cor) => {
+              const active = machine.cores_suportadas_json.includes(cor);
+              return (
+                <button
+                  key={cor}
+                  type="button"
+                  onClick={() => toggleCor(cor)}
+                  className="rounded-md border px-2.5 py-1 text-[11px] font-semibold transition"
+                  style={{
+                    borderColor: active ? "var(--crm-accent)" : "var(--crm-border)",
+                    backgroundColor: active ? "var(--crm-accent-soft)" : "var(--crm-surface-muted)",
+                    color: active ? "var(--crm-accent)" : "var(--crm-text-muted)",
+                  }}
+                >
+                  {cor === "sem_impressao" ? t("Sem impressão") : cor.replace(/_/g, " ")}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {machine.modos_impressao_json.map((modo) => (
+              <span
+                key={modo}
+                className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px]"
+                style={{
+                  borderColor: "var(--crm-border-strong)",
+                  backgroundColor: "var(--crm-surface-muted)",
+                  color: "var(--crm-text)",
+                }}
+              >
+                {modo}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...machine,
+                      modos_impressao_json: machine.modos_impressao_json.filter((m) => m !== modo),
+                    })
+                  }
+                  className="ml-0.5 text-[10px] font-bold hover:opacity-70"
+                  style={{ color: "var(--crm-coral)" }}
+                  title={t("Remover modo")}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            <input
+              type="text"
+              value={newModo}
+              onChange={(e) => setNewModo(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addModo();
+                }
+              }}
+              placeholder={t("+ adicionar modo...")}
+              className="h-8 w-36 rounded-md border px-2.5 text-[11px] outline-hidden"
+              style={{
+                borderColor: "var(--crm-border)",
+                backgroundColor: "var(--crm-surface-muted)",
+                color: "var(--crm-text)",
+              }}
+            />
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard>
+        <FieldGroupLabel
+          label={t("Produtividade, Setup & Perdas")}
+          badge={`${t("Medida:")} ${machine.unidade_velocidade}`}
+        />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <NumericField
+            label={`${t("Produção Nominal")} (${machine.unidade_velocidade})`}
+            hint={t("Capacidade bruta/h")}
+            value={machine.velocidade_nominal}
+            min={0.1}
+            onValueChange={(v) => onChange({ ...machine, velocidade_nominal: v })}
+          />
+          <SelectField
+            label={t("Unidade de Produção / Tempo")}
+            value={machine.unidade_velocidade}
+            onChange={(unidade_velocidade) => onChange({ ...machine, unidade_velocidade })}
+            options={[
+              { value: "fls/h", label: t("Folhas de Máquina / hora (fls/h)") },
+              { value: "m2/h", label: t("Metros² / hora (m²/h)") },
+              { value: "m/min", label: t("Metros Lineares / min (m/min)") },
+              { value: "mm/min", label: t("Avanço CNC / Laser (mm/min)") },
+              { value: "ciclos/h", label: t("Ciclos / hora") },
+              { value: "cortes/h", label: t("Cortes / hora") },
+              { value: "dobras/h", label: t("Dobras / hora") },
+              { value: "pçs/h", label: t("Peças / hora") },
+            ]}
+          />
+          <NumericField label={t("Setup / Acerto Padrão (min)")} value={machine.tempo_acerto_min} min={0} onValueChange={(v) => onChange({ ...machine, tempo_acerto_min: v })} />
+          <NumericField
+            label={`${t("Perda Acerto Fixa")} (${
+              machine.tipo_alimentacao === "bobina_rolo"
+                ? t("metros")
+                : machine.tipo_alimentacao === "mesa_rigida" || machine.tipo_alimentacao === "corte_cnc"
+                  ? t("chapas / pçs")
+                  : t("folhas máq.")
+            })`}
+            hint={t("Desperdício inicial por ordem")}
+            value={machine.perda_acerto_fixa}
+            min={0}
+            step={0.5}
+            onValueChange={(v) => onChange({ ...machine, perda_acerto_fixa: v })}
+          />
+          <PercentField label={t("Perda Variável de Tiragem")} step={0.5} value={machine.perda_variavel_pct} onValueChange={(v) => onChange({ ...machine, perda_variavel_pct: v })} />
+          <PercentField
+            label={t("Eficiência Operacional")}
+            min={10}
+            max={100}
+            step={5}
+            integer
+            value={eficienciaPct}
+            onValueChange={(pct) =>
+              onChange({
+                ...machine,
+                fator_eficiencia: Math.max(0.1, Math.min(1, Math.round(pct) / 100)),
+              })
+            }
+          />
+        </div>
+      </SectionCard>
+
+      <SectionCard>
+        <FieldGroupLabel
+          label={t("Investimento, Depreciação/h & Vínculo RKW")}
+          badge={`${t("Deprec. Calc:")} ${formatBRL(depCalculada)}/h`}
+        />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <CurrencyField label={t("Valor do Equipamento")} value={machine.valor_equipamento} step={500} onValueChange={(v) => onChange({ ...machine, valor_equipamento: v })} />
+          <CurrencyField label={t("Valor Residual")} value={machine.valor_residual} step={500} onValueChange={(v) => onChange({ ...machine, valor_residual: v })} />
+          <NumericField label={t("Vida Útil (meses)")} value={machine.vida_util_meses} integer min={1} max={600} onValueChange={(v) => onChange({ ...machine, vida_util_meses: v })} />
+          <NumericField label={t("Horas/Mês Referência")} value={machine.horas_mes_referencia} min={1} max={744} onValueChange={(v) => onChange({ ...machine, horas_mes_referencia: v })} />
+          <NumericField label={t("Consumo Energia (kWh)")} value={machine.consumo_kwh} min={0} step={0.1} onValueChange={(v) => onChange({ ...machine, consumo_kwh: v })} />
+          <FieldShell label={t("Depreciação / hora")}>
+            <div className="flex items-center gap-2">
+              <div className="flex-1">
+                <CurrencyField
+                  label=""
+                  value={machine.depreciacao_hora}
+                  step={0.25}
+                  onValueChange={(v) => onChange({ ...machine, depreciacao_hora: v })}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => onChange({ ...machine, depreciacao_hora: depCalculada })}
+                title={t("Aplicar depreciação calculada pela fórmula (Aquisição - Residual) / (Vida × Horas)")}
+                className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition hover:opacity-85"
+                style={{
+                  borderColor: "var(--crm-accent)",
+                  backgroundColor: "var(--crm-accent-soft)",
+                  color: "var(--crm-accent)",
+                }}
+              >
+                <Calculator className="h-3.5 w-3.5" />
+                {t("Auto")}
+              </button>
+            </div>
+          </FieldShell>
+          <CurrencyField
+            label={t("Custo-Hora RKW Efetivo (R$/hora)")}
+            hint={t("Setor RKW + Depreciação/h")}
+            value={machine.custo_hora_rkw_efetivo}
+            step={1}
+            colSpan={2}
+            onValueChange={(v) => onChange({ ...machine, custo_hora_rkw_efetivo: v, custo_hora_rkw_manual: v })}
+          />
+        </div>
+
+        <div
+          className="space-y-3 rounded-xl border p-3.5 text-xs"
+          style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border)" }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px]" style={{ color: "var(--crm-text-muted)" }}>
+              {t("As despesas e o valor/h base do setor são calculados no")}{" "}
+              <strong>{t("Mapa RKW")}</strong>{" "}
+              {t("e somados automaticamente à depreciação acima.")}
+            </span>
+            <Link
+              href="/app/rkw"
+              className="inline-flex items-center gap-1 text-[11px] font-bold hover:underline"
+              style={{ color: "var(--crm-accent)" }}
+            >
+              {t("Abrir Mapa RKW")}
+              <ArrowUpRight className="h-3 w-3" />
+            </Link>
+          </div>
+
+          {centrosRkw.length > 0 && (
+            <div className="flex flex-wrap items-end gap-2.5">
+              <div className="min-w-[220px] flex-1">
+                <FieldShell label={t("Centro de Custo RKW Vinculado")}>
+                  <SearchableSelect
+                    value={machine.rkw_centro_custo_id ?? ""}
+                    onChange={(val) => onChange({ ...machine, rkw_centro_custo_id: val || null })}
+                    allowClear
+                    clearLabel={t("Manual / Sem vínculo RKW")}
+                    placeholder={t("Selecionar centro de custo...")}
+                    searchPlaceholder={t("Buscar centro de custo pelo nome...")}
+                    options={centrosRkw.map((c) => ({
+                      value: c.id,
+                      label: `${c.codigo} • ${c.nome}`,
+                      rightText: `${formatBRL(c.custo_hora_rkw_calculado)}/h`,
+                    }))}
+                  />
+                </FieldShell>
+              </div>
+              {machine.rkw_centro_custo_id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cc = centrosRkw.find((c) => c.id === machine.rkw_centro_custo_id);
+                    if (!cc) return;
+                    onChange({
+                      ...machine,
+                      depreciacao_hora: depCalculada,
+                      custo_hora_rkw_manual: null,
+                      custo_hora_rkw_efetivo: Math.round((cc.custo_hora_rkw_calculado + depCalculada) * 100) / 100,
+                    });
+                  }}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition hover:opacity-85"
+                  style={{
+                    borderColor: "var(--crm-accent)",
+                    backgroundColor: "var(--crm-surface)",
+                    color: "var(--crm-accent)",
+                  }}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  {t("Somar Setor + Depreciação")}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </SectionCard>
+
+      <FichaActions
+        isNew={machine.isNew}
+        saving={saving}
+        onSave={onSave}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+      />
+    </div>
+  );
+}

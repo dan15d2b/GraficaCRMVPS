@@ -240,6 +240,29 @@
   --agenda-pessoa-6: #608bda; /* índigo */
   --agenda-pessoa-7: #7b5bad; /* violeta */
   --agenda-pessoa-8: #cc77b1; /* framboesa */
+
+  /* MetrikGraf ERP compatibility tokens (aliases indiretos da paleta do CRM) */
+  --crm-bg: var(--color-bg);
+  --crm-surface: var(--color-surface);
+  --crm-surface-muted: var(--color-surface-elevated);
+  --crm-border: var(--color-border);
+  --crm-border-strong: var(--color-border-strong);
+  --crm-text: var(--color-text);
+  --crm-text-muted: var(--color-text-muted);
+  --crm-text-subtle: var(--color-text-subtle);
+  --crm-accent: var(--color-accent);
+  --crm-accent-hover: var(--color-accent-hover);
+  --crm-accent-soft: var(--color-accent-soft);
+  --crm-accent-fg: var(--color-accent-fg);
+  --crm-amber: var(--color-warning);
+  --crm-amber-soft: var(--color-warning-bg);
+  --crm-amber-fg: var(--color-warning-fg);
+  --crm-coral: var(--color-error);
+  --crm-coral-soft: var(--color-error-bg);
+  --crm-coral-fg: var(--color-error-fg);
+  --crm-ease-out: var(--ease-out);
+  --crm-ease-in-out: var(--ease-in-out);
+  --crm-ease-drawer: var(--ease-drawer);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -362,6 +385,27 @@
   --agenda-pessoa-6: #608bda; /* índigo */
   --agenda-pessoa-7: #7b5bad; /* violeta */
   --agenda-pessoa-8: #cc77b1; /* framboesa */
+  --crm-bg: var(--color-bg);
+  --crm-surface: var(--color-surface);
+  --crm-surface-muted: var(--color-surface-elevated);
+  --crm-border: var(--color-border);
+  --crm-border-strong: var(--color-border-strong);
+  --crm-text: var(--color-text);
+  --crm-text-muted: var(--color-text-muted);
+  --crm-text-subtle: var(--color-text-subtle);
+  --crm-accent: var(--color-accent);
+  --crm-accent-hover: var(--color-accent-hover);
+  --crm-accent-soft: var(--color-accent-soft);
+  --crm-accent-fg: var(--color-accent-fg);
+  --crm-amber: var(--color-warning);
+  --crm-amber-soft: var(--color-warning-bg);
+  --crm-amber-fg: var(--color-warning-fg);
+  --crm-coral: var(--color-error);
+  --crm-coral-soft: var(--color-error-bg);
+  --crm-coral-fg: var(--color-error-fg);
+  --crm-ease-out: var(--ease-out);
+  --crm-ease-in-out: var(--ease-in-out);
+  --crm-ease-drawer: var(--ease-drawer);
 }
 
 [data-theme="dark"] {
@@ -474,6 +518,27 @@
   --agenda-pessoa-6: #6c97e7;
   --agenda-pessoa-7: #be9ef6;
   --agenda-pessoa-8: #cc77b1;
+  --crm-bg: var(--color-bg);
+  --crm-surface: var(--color-surface);
+  --crm-surface-muted: var(--color-surface-elevated);
+  --crm-border: var(--color-border);
+  --crm-border-strong: var(--color-border-strong);
+  --crm-text: var(--color-text);
+  --crm-text-muted: var(--color-text-muted);
+  --crm-text-subtle: var(--color-text-subtle);
+  --crm-accent: var(--color-accent);
+  --crm-accent-hover: var(--color-accent-hover);
+  --crm-accent-soft: var(--color-accent-soft);
+  --crm-accent-fg: var(--color-accent-fg);
+  --crm-amber: var(--color-warning);
+  --crm-amber-soft: var(--color-warning-bg);
+  --crm-amber-fg: var(--color-warning-fg);
+  --crm-coral: var(--color-error);
+  --crm-coral-soft: var(--color-error-bg);
+  --crm-coral-fg: var(--color-error-fg);
+  --crm-ease-out: var(--ease-out);
+  --crm-ease-in-out: var(--ease-in-out);
+  --crm-ease-drawer: var(--ease-drawer);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -1609,4 +1674,166 @@
 
 @media (prefers-reduced-motion: reduce) {
   .cc-ondas-ativa .cc-onda { animation: none; }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Utilitários de motion e impressão A4 do MetrikGraf ERP (Fase 3)
+   ───────────────────────────────────────────────────────────────────────── */
+
+.crm-heading {
+  letter-spacing: -0.02em;
+}
+
+.crm-pressable {
+  transition-property: transform, opacity, background-color, border-color, color;
+  transition-duration: 140ms;
+  transition-timing-function: var(--crm-ease-out);
+}
+
+.crm-pressable:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .crm-hover-lift {
+    transition:
+      transform 180ms var(--crm-ease-out),
+      border-color 180ms ease,
+      background-color 180ms ease;
+  }
+
+  .crm-hover-lift:hover {
+    transform: translateY(-1px);
+  }
+}
+
+.crm-popover-panel {
+  transform-origin: var(--popover-origin, top center);
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transition:
+    opacity 160ms var(--crm-ease-out),
+    transform 160ms var(--crm-ease-out);
+}
+
+@starting-style {
+  .crm-popover-panel {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+}
+
+.crm-modal-backdrop {
+  opacity: 1;
+  transition: opacity 200ms var(--crm-ease-out);
+}
+
+@starting-style {
+  .crm-modal-backdrop {
+    opacity: 0;
+  }
+}
+
+.crm-modal-panel {
+  transform-origin: center;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 220ms var(--crm-ease-out),
+    transform 220ms var(--crm-ease-out);
+}
+
+@starting-style {
+  .crm-modal-panel {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.crm-drawer-panel {
+  transform: translateX(0);
+  transition: transform 320ms var(--crm-ease-drawer);
+}
+
+@starting-style {
+  .crm-drawer-panel {
+    transform: translateX(-100%);
+  }
+}
+
+.crm-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms var(--crm-ease-out),
+    opacity 180ms var(--crm-ease-out);
+}
+
+.crm-accordion[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.crm-accordion-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crm-pressable:active,
+  .crm-hover-lift:hover {
+    transform: none !important;
+  }
+
+  .crm-popover-panel,
+  .crm-modal-panel,
+  .crm-drawer-panel,
+  .crm-modal-backdrop,
+  .crm-accordion {
+    transition-duration: 120ms !important;
+  }
+
+  @starting-style {
+    .crm-popover-panel,
+    .crm-modal-panel,
+    .crm-drawer-panel {
+      transform: none;
+    }
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  .crm-modal-backdrop,
+  .crm-modal-panel {
+    transform: none !important;
+    transition: none !important;
+  }
+
+  body.metrik-printing-a4 * {
+    visibility: hidden;
+  }
+
+  body.metrik-printing-a4 .metrik-a4-print-root,
+  body.metrik-printing-a4 .metrik-a4-print-root * {
+    visibility: visible;
+  }
+
+  body.metrik-printing-a4 .metrik-a4-print-root {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    background: #ffffff !important;
+    color: #111827 !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
 }
