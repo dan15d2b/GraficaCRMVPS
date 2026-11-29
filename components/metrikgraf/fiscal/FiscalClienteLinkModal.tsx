@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
+import { normalizeCnpj } from "@/lib/crm-b2b/normalize";
+import { isValidCpfDigits } from "@/lib/metrikgraf/validators/comercial";
 
 export interface ClienteFiscalSnapshotHint {
   clienteId?: string | null;
@@ -108,8 +110,15 @@ function FiscalClienteLinkForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.nomeRazao.trim() || form.cpfCnpj.replace(/\D/g, "").length < 11) {
-      toast.error(t("Informe Nome/Razão Social e CPF (11 dígitos) ou CNPJ (14 dígitos)."));
+    const cleanedDoc = form.cpfCnpj.replace(/[.\-/\s]/g, "").toUpperCase();
+    const docValid =
+      form.tipoPessoa === "PF"
+        ? /^\d{11}$/.test(cleanedDoc) && isValidCpfDigits(cleanedDoc)
+        : normalizeCnpj(form.cpfCnpj) !== null;
+    if (!form.nomeRazao.trim() || !docValid) {
+      toast.error(
+        t("Informe Nome/Razão Social e CPF (11 dígitos) ou CNPJ válido (14 caracteres)."),
+      );
       return;
     }
 

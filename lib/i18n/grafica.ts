@@ -2377,6 +2377,18 @@ export const TEXTOS_GRAFICA: Traducoes = {
   "Informe Nome/Razão Social e CPF (11 dígitos) ou CNPJ (14 dígitos).": {
     es: "Informa Nombre/Razón Social e ID Fiscal válido (11 o 14 dígitos).",
   },
+  "Informe Nome/Razão Social e CPF (11 dígitos) ou CNPJ válido (14 caracteres).": {
+    es: "Informa Nombre/Razón Social y CPF (11 dígitos) o CNPJ válido (14 caracteres).",
+  },
+  "Entrada de Nota Fiscal & Custos Restrita": {
+    es: "Ingreso de Factura de Compra y Costos Restringido",
+  },
+  "Lançamento de notas fiscais de compra, alteração de custos unitários e valores financeiros disponível apenas para Gerentes e Administradores.": {
+    es: "El registro de facturas de compra, edición de costos unitarios y montos financieros está disponible solo para Gerentes y Administradores.",
+  },
+  "Rua, número, bairro e complemento": {
+    es: "Calle, número, barrio y complemento",
+  },
   "Cadastro fiscal vinculado! Retomando emissão...": {
     es: "¡Registro fiscal vinculado! Retomando emisión...",
   },

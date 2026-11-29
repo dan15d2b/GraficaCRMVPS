@@ -10,6 +10,7 @@ import {
   inativarFornecedorOrg,
   listarComprasOrg,
   registrarCompraOrg,
+  stripSubstrateCostsForAgent,
 } from "@/lib/metrikgraf/estoque/repo";
 import {
   podeVerCustosMargem,
@@ -54,8 +55,17 @@ export async function GET(): Promise<Response> {
       return ok(
         {
           ...state,
-          substrates: state.substrates.map((s) => ({ ...s, custo_unitario: 0 })),
+          substrates: state.substrates.map(stripSubstrateCostsForAgent),
           insumos: state.insumos.map((i) => ({ ...i, custo_unitario: 0 })),
+          compras: state.compras.map((c) => ({
+            ...c,
+            valor_total: 0,
+            itens: c.itens.map((it) => ({
+              ...it,
+              custo_unitario: 0,
+              subtotal: 0,
+            })),
+          })),
           podeVerCustos: false,
         },
         { requestId },
@@ -113,10 +123,16 @@ export async function POST(req: NextRequest): Promise<Response> {
         return ok(res, { requestId });
       }
       case "registrar_compra": {
+        const mgrAuthz = await requireRole("manager", {
+          requestId,
+          resource: "mg_compras_nf",
+        });
+        if (!mgrAuthz.ok) return mgrAuthz.response;
+
         const record = await registrarCompraOrg(
           supabase,
-          authz.org.orgId,
-          authz.user.id,
+          mgrAuthz.org.orgId,
+          mgrAuthz.user.id,
           parsed.data.data,
           { requestId, usuarioNome },
         );

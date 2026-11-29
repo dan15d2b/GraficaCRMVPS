@@ -145,6 +145,9 @@ export function mapDocumentoFiscalRow(
   };
 }
 
+const FINANCEIRO_LIST_COLUMNS =
+  "id, organization_id, tipo, origem, os_id, os_codigo, os_pagamento_id, compra_id, rkw_despesa_id, competencia_mes, fornecedor_id, contact_id, company_id, entidade_nome, entidade_cnpj, descricao, categoria, forma_pagamento, valor_bruto, taxa_pct, valor_liquido, data_emissao, data_vencimento, pago_em, status, linha_digitavel, codigo_barras, banco_nome, pdf_nome_arquivo, observacoes, created_at, updated_at";
+
 export async function listarFinanceiroOrg(
   supabase: SupabaseClient,
   orgId: string,
@@ -165,7 +168,7 @@ export async function listarFinanceiroOrg(
   const [lancRes, docRes, cfgRes, osRes] = await Promise.all([
     supabase
       .from("mg_financeiro_lancamentos")
-      .select("*")
+      .select(FINANCEIRO_LIST_COLUMNS)
       .eq("organization_id", orgId)
       .order("data_vencimento", { ascending: true })
       .limit(500),
@@ -381,6 +384,23 @@ export async function darBaixaLancamentoOrg(
     throw new RepoError("validation_failed", "ID de lançamento financeiro inválido.", 422);
   }
 
+  const { data: existing, error: selErr } = await supabase
+    .from("mg_financeiro_lancamentos")
+    .select("id, status")
+    .eq("organization_id", orgId)
+    .eq("id", lancamentoId)
+    .maybeSingle();
+
+  if (selErr) throwPgError(selErr, "consultar lançamento financeiro para baixa");
+  if (!existing) throw new RepoError("not_found", "Lançamento financeiro não encontrado.", 404);
+  if ((existing as { status?: string }).status === "cancelado") {
+    throw new RepoError(
+      "validation_failed",
+      "Lançamento cancelado não pode receber baixa.",
+      422,
+    );
+  }
+
   const nowIso = new Date().toISOString();
   const { data: updated, error } = await supabase
     .from("mg_financeiro_lancamentos")
@@ -434,6 +454,23 @@ export async function estornarLancamentoOrg(
 ): Promise<FinanceiroLancamentoRecord> {
   if (!isUuid(lancamentoId)) {
     throw new RepoError("validation_failed", "ID de lançamento financeiro inválido.", 422);
+  }
+
+  const { data: existing, error: selErr } = await supabase
+    .from("mg_financeiro_lancamentos")
+    .select("id, status")
+    .eq("organization_id", orgId)
+    .eq("id", lancamentoId)
+    .maybeSingle();
+
+  if (selErr) throwPgError(selErr, "consultar lançamento financeiro para estorno");
+  if (!existing) throw new RepoError("not_found", "Lançamento financeiro não encontrado.", 404);
+  if ((existing as { status?: string }).status === "cancelado") {
+    throw new RepoError(
+      "validation_failed",
+      "Lançamento cancelado não pode ser estornado.",
+      422,
+    );
   }
 
   const nowIso = new Date().toISOString();

@@ -234,6 +234,12 @@ export async function obterConfiguracoesGraficaOrg(
   const enderecoResumo = [cidade && uf ? `${cidade}/${uf}` : cidade, cep ? `CEP ${cep}` : ""]
     .filter(Boolean)
     .join(" • ");
+  const enderecoPersistido = intRow?.endereco_completo
+    ? String(intRow.endereco_completo).trim()
+    : "";
+  const iePersistida = intRow?.inscricao_estadual
+    ? String(intRow.inscricao_estadual).trim()
+    : "";
 
   const empresa: TenantEmpresaConfig = {
     nomeFantasia: String(
@@ -243,13 +249,14 @@ export async function obterConfiguracoesGraficaOrg(
       orgRow?.legal_name ?? orgRow?.display_name ?? fallbackOrgName ?? DEFAULT_TENANT_EMPRESA.razaoSocial,
     ),
     cnpj: orgRow?.cnpj ? String(orgRow.cnpj) : "",
-    inscricaoEstadual: String(intRow?.inscricao_estadual ?? "ISENTO"),
+    inscricaoEstadual: iePersistida || "ISENTO",
     inscricaoMunicipal: String(intRow?.inscricao_municipal ?? ""),
     cnae: String(intRow?.cnae ?? ""),
     regimeTributario,
     telefoneWhatsapp: String(intRow?.email_comercial ?? ""),
     emailComercial: String(intRow?.email_comercial ?? ""),
-    enderecoCompleto: enderecoResumo || DEFAULT_TENANT_EMPRESA.enderecoCompleto,
+    enderecoCompleto:
+      enderecoPersistido || enderecoResumo || DEFAULT_TENANT_EMPRESA.enderecoCompleto,
     cidade,
     uf,
     cep,
@@ -287,12 +294,14 @@ const SaveConfigSchema = z.object({
       nomeFantasia: z.string().trim().max(160).optional(),
       razaoSocial: z.string().trim().max(200).optional(),
       cnpj: z.string().trim().max(24).optional(),
+      inscricaoEstadual: z.string().trim().max(40).optional(),
       inscricaoMunicipal: z.string().trim().max(40).optional(),
       cnae: z.string().trim().max(30).optional(),
       regimeTributario: z
         .enum(["simples_nacional", "lucro_presumido", "mei", "lucro_real"])
         .optional(),
       emailComercial: z.string().trim().max(200).optional(),
+      enderecoCompleto: z.string().trim().max(500).optional(),
       cidade: z.string().trim().max(120).optional(),
       uf: z.string().trim().max(2).optional(),
       cep: z.string().trim().max(20).optional(),
@@ -371,8 +380,14 @@ export async function salvarConfiguracoesGraficaOrg(
     const e = d.empresa;
     if (e.regimeTributario !== undefined) integPatch.regime_tributario = e.regimeTributario;
     if (e.cnae !== undefined) integPatch.cnae = e.cnae || null;
+    if (e.inscricaoEstadual !== undefined) {
+      integPatch.inscricao_estadual = e.inscricaoEstadual || null;
+    }
     if (e.inscricaoMunicipal !== undefined) {
       integPatch.inscricao_municipal = e.inscricaoMunicipal || null;
+    }
+    if (e.enderecoCompleto !== undefined) {
+      integPatch.endereco_completo = e.enderecoCompleto || null;
     }
     if (e.cep !== undefined) integPatch.cep = e.cep || null;
     if (e.cidade !== undefined) integPatch.cidade = e.cidade || null;

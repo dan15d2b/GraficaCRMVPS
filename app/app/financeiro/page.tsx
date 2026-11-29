@@ -71,6 +71,16 @@ export default async function FinanceiroPage() {
       .maybeSingle(),
   ]);
 
+  if (stagesRes.error) {
+    throw new Error(`Erro ao carregar etapas do funil: ${stagesRes.error.message}`);
+  }
+  if (leadsRes.error) {
+    throw new Error(`Erro ao carregar negócios para métricas: ${leadsRes.error.message}`);
+  }
+  if (orgRes.error) {
+    throw new Error(`Erro ao carregar organização: ${orgRes.error.message}`);
+  }
+
   const stages = (stagesRes.data ?? []) as StageRow[];
   const stagesMap = new Map(stages.map((s) => [s.id, s]));
   const rawLeads = leadsRes.data ?? [];
@@ -85,13 +95,16 @@ export default async function FinanceiroPage() {
 
   let contactsMap = new Map<string, ContactRow>();
   if (contactIds.length > 0) {
-    const { data: contactsData } = await buscaEmLotes(contactIds, (lote) =>
+    const { data: contactsData, error: contactsErr } = await buscaEmLotes(contactIds, (lote) =>
       supabase
         .from("contacts")
         .select("id, name, display_name, phone_number, email")
         .eq("organization_id", activeOrg.orgId)
         .in("id", lote),
     );
+    if (contactsErr) {
+      throw new Error(`Erro ao carregar contatos do financeiro: ${contactsErr.message}`);
+    }
     const contatos = (contactsData ?? []) as ContactRow[];
     contactsMap = new Map(contatos.map((c) => [c.id, c]));
   }

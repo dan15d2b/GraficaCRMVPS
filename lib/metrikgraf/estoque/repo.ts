@@ -31,6 +31,44 @@ function round3(v: number): number {
   return Math.round(v * 1000) / 1000;
 }
 
+function stripNestedCostFields(value: unknown): unknown {
+  if (value === null || value === undefined || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((entry) => stripNestedCostFields(entry));
+
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    const lower = key.toLowerCase();
+    if (
+      lower.startsWith("custo") ||
+      lower.includes("_custo") ||
+      lower.startsWith("valor_compra")
+    ) {
+      if (key === "custoUnitario" || key === "custo_unitario") {
+        out[key] = 0;
+      }
+      continue;
+    }
+    out[key] = stripNestedCostFields(val);
+  }
+  return out;
+}
+
+/**
+ * Regra 4a: remove/zera custo unitário e quaisquer custos aninhados (ex.: variacoes_extras[].custoUnitario)
+ * antes de devolver substratos para papéis sem permissão financeira (`agent`).
+ */
+export function stripSubstrateCostsForAgent(s: SubstrateRecord): SubstrateRecord {
+  const sanitizedRegras = stripNestedCostFields(s.regras_calculo_json ?? {}) as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...s,
+    custo_unitario: 0,
+    regras_calculo_json: sanitizedRegras,
+  };
+}
+
 function throwPgError(error: { code?: string; message?: string }, context: string): never {
   if (error.code === "23505") {
     throw new RepoError("conflict", "Já existe um registro com este código/identificador.", 409);
@@ -787,12 +825,13 @@ export async function registrarCompraOrg(
   let fornecedorNome = d.fornecedor_nome?.trim() || "Fornecedor Avulso";
   let fornecedorDoc: string | null = null;
   if (d.fornecedor_id) {
-    const { data: fornRow } = await supabase
+    const { data: fornRow, error: fornErr } = await supabase
       .from("mg_fornecedores")
       .select("nome_razao, cpf_cnpj")
       .eq("organization_id", orgId)
       .eq("id", d.fornecedor_id)
       .maybeSingle();
+    if (fornErr) throwPgError(fornErr, "consultar fornecedor da compra");
     if (fornRow) {
       const f = fornRow as { nome_razao?: string; cpf_cnpj?: string | null };
       if (!d.fornecedor_nome?.trim() && f.nome_razao) fornecedorNome = f.nome_razao;

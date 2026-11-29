@@ -10,6 +10,7 @@ import {
   criarInsumoEstoqueOrg,
   criarRetalhoEstoqueOrg,
   listarEstoqueOrg,
+  stripSubstrateCostsForAgent,
   usarRetalhoEstoqueOrg,
 } from "@/lib/metrikgraf/estoque/repo";
 import {
@@ -59,7 +60,7 @@ export async function GET(): Promise<Response> {
       return ok(
         {
           ...state,
-          substrates: state.substrates.map((s) => ({ ...s, custo_unitario: 0 })),
+          substrates: state.substrates.map(stripSubstrateCostsForAgent),
           insumos: state.insumos.map((i) => ({ ...i, custo_unitario: 0 })),
           movimentacoes: state.movimentacoes.map((m) => ({ ...m, custo_unitario: 0 })),
           podeVerCustos: false,
@@ -93,20 +94,33 @@ export async function POST(req: NextRequest): Promise<Response> {
     );
   }
 
+  const visRole = resolvePapelVisibilidade({
+    role: authz.org.role,
+    isPlatformAdmin: authz.user.is_platform_admin,
+    support: Boolean(authz.user.support),
+  });
+  const podeVerCustos = podeVerCustosMargem(visRole);
+
   const usuarioNome = authz.user.full_name || authz.user.email || "Operador";
   const supabase = await createClient();
 
   try {
     switch (parsed.data.action) {
       case "create_insumo": {
+        const sanitizedInput = podeVerCustos
+          ? parsed.data.data
+          : { ...parsed.data.data, custo_unitario: 0 };
         const record = await criarInsumoEstoqueOrg(
           supabase,
           authz.org.orgId,
           authz.user.id,
-          parsed.data.data,
+          sanitizedInput,
           { requestId, usuarioNome },
         );
-        return ok(record, { requestId, status: 201 });
+        return ok(
+          podeVerCustos ? record : { ...record, custo_unitario: 0 },
+          { requestId, status: 201 },
+        );
       }
       case "create_retalho": {
         const record = await criarRetalhoEstoqueOrg(
@@ -136,7 +150,12 @@ export async function POST(req: NextRequest): Promise<Response> {
           parsed.data.data,
           { requestId, usuarioNome },
         );
-        return ok(res, { requestId });
+        return ok(
+          podeVerCustos
+            ? res
+            : { ...res, movimentacao: { ...res.movimentacao, custo_unitario: 0 } },
+          { requestId },
+        );
       }
     }
   } catch (err) {

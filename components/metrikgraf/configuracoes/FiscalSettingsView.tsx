@@ -139,10 +139,12 @@ export function FiscalSettingsView() {
             nomeFantasia: empresa.nomeFantasia,
             razaoSocial: empresa.razaoSocial,
             cnpj: empresa.cnpj,
+            inscricaoEstadual: empresa.inscricaoEstadual,
             inscricaoMunicipal: empresa.inscricaoMunicipal,
             cnae: empresa.cnae,
             regimeTributario: empresa.regimeTributario,
             emailComercial: empresa.emailComercial,
+            enderecoCompleto: empresa.enderecoCompleto,
             cidade: empresa.cidade,
             uf: empresa.uf,
             cep: empresa.cep,
@@ -892,6 +894,21 @@ export function FiscalSettingsView() {
             />
           </label>
           <label className="text-xs font-semibold">
+            {t("Inscrição Estadual (IE)")}
+            <input
+              value={empresa.inscricaoEstadual}
+              onChange={(e) =>
+                setEmpresa({ ...empresa, inscricaoEstadual: e.target.value })
+              }
+              placeholder={t("ISENTO")}
+              className="mt-1 h-9 w-full rounded-lg border px-2.5 font-mono text-xs"
+              style={{
+                backgroundColor: "var(--crm-surface-muted)",
+                borderColor: "var(--crm-border-strong)",
+              }}
+            />
+          </label>
+          <label className="text-xs font-semibold">
             {t("Inscrição Municipal (IM)")}
             <input
               value={empresa.inscricaoMunicipal}
@@ -899,6 +916,21 @@ export function FiscalSettingsView() {
                 setEmpresa({ ...empresa, inscricaoMunicipal: e.target.value })
               }
               className="mt-1 h-9 w-full rounded-lg border px-2.5 font-mono text-xs"
+              style={{
+                backgroundColor: "var(--crm-surface-muted)",
+                borderColor: "var(--crm-border-strong)",
+              }}
+            />
+          </label>
+          <label className="text-xs font-semibold sm:col-span-2">
+            {t("Endereço Completo")}
+            <input
+              value={empresa.enderecoCompleto}
+              onChange={(e) =>
+                setEmpresa({ ...empresa, enderecoCompleto: e.target.value })
+              }
+              placeholder={t("Rua, número, bairro e complemento")}
+              className="mt-1 h-9 w-full rounded-lg border px-2.5 text-xs"
               style={{
                 backgroundColor: "var(--crm-surface-muted)",
                 borderColor: "var(--crm-border-strong)",

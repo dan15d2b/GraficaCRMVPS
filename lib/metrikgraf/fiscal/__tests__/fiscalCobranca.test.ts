@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { emitirDocumentoFiscalOuCobranca } from "../engine";
+import {
+  buildPixPayload,
+  crc16Ccitt,
+  emitirDocumentoFiscalOuCobranca,
+} from "../engine";
 import { decodeLinhaDigitavel } from "@/lib/metrikgraf/financeiro/boletoParser";
 import type { TenantEmpresaConfig, TenantIntegracoesConfig } from "@/lib/metrikgraf/validators/erpSuite";
 
@@ -119,5 +123,63 @@ describe("Emissão Fiscal (Sefaz A1 Direto / NFS-e) & Boleto FEBRABAN", () => {
     expect(decoded).not.toBeNull();
     expect(decoded!.valor).toBe(745.8);
     expect(decoded!.dataVencimento).toBe("2026-12-15");
+  });
+
+  it("gera Pix EMV TLV com comprimentos dinâmicos e CRC16-CCITT válido (0x1021) para chaves variadas", () => {
+    const payload = buildPixPayload({
+      pixChave: "financeiro@metrikgraf.com.br",
+      valor: 1234.5,
+      merchantName: "METRIKGRAF",
+      merchantCity: "BRASILIA",
+      txid: "BOL12345",
+    });
+
+    // Verifica CRC16-CCITT real nos últimos 4 hexadecimais após 6304
+    expect(payload).toMatch(/6304[0-9A-F]{4}$/);
+    const bodyWith6304 = payload.slice(0, -4);
+    const crc = payload.slice(-4);
+    expect(crc).toBe(crc16Ccitt(bodyWith6304));
+
+    // Verifica TLV dinâmico de tag 26 (MAI), 54 (valor), 59 (nome), 60 (cidade) e 62 (txid)
+    const key = "financeiro@metrikgraf.com.br";
+    const expectedMaiInner = `0014br.gov.bcb.pix01${String(key.length).padStart(2, "0")}${key}`;
+    expect(payload).toContain(`26${String(expectedMaiInner.length).padStart(2, "0")}${expectedMaiInner}`);
+    expect(payload).toContain("54071234.50");
+    expect(payload).toContain("5910METRIKGRAF");
+    expect(payload).toContain("6008BRASILIA");
+    expect(payload).toContain("62120508BOL12345");
+  });
+
+  it("aceita CNPJ alfanumérico válido na emissão de NF-e e Boleto com Pix", () => {
+    const resNfe = emitirDocumentoFiscalOuCobranca({
+      tipoDocumento: "nfe",
+      empresa: mockEmpresa,
+      integracoes: mockInteg,
+      cliente: {
+        id: "cli-alfa",
+        nomeRazao: "Empresa Alfanumérica Ltda",
+        cpfCnpj: "12.ABC.345/01DE-35",
+      },
+      valorTotal: 500,
+      descricaoItens: "Impressão Offset",
+    });
+
+    expect(resNfe.ok).toBe(true);
+    expect(resNfe.documento.xml_conteudo).toContain("<CNPJ>12ABC34501DE35</CNPJ>");
+
+    const resBoleto = emitirDocumentoFiscalOuCobranca({
+      tipoDocumento: "boleto",
+      empresa: { ...mockEmpresa, cnpj: "12.ABC.345/01DE-35" },
+      integracoes: { ...mockInteg, boletoChavePix: "" },
+      cliente: {
+        nomeRazao: "Empresa Alfanumérica Ltda",
+        cpfCnpj: "12.ABC.345/01DE-35",
+      },
+      valorTotal: 500,
+      descricaoItens: "Boleto Alfanumérico",
+    });
+
+    expect(resBoleto.ok).toBe(true);
+    expect(resBoleto.documento.pix_copia_cola).toContain("12ABC34501DE35");
   });
 });

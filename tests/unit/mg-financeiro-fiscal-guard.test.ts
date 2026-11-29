@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hoisted = vi.hoisted(() => ({
@@ -29,10 +29,31 @@ import {
 import {
   emitirDocumentoFiscalOuBoleto,
   validarClienteParaEmissaoFiscal,
+  vincularDadosFiscaisCliente,
 } from "@/lib/metrikgraf/fiscal/repo";
+import {
+  darBaixaLancamentoOrg,
+  estornarLancamentoOrg,
+  listarFinanceiroOrg,
+} from "@/lib/metrikgraf/financeiro/repo";
+import {
+  obterConfiguracoesGraficaOrg,
+} from "@/lib/metrikgraf/configuracoes/repo";
 import { registrarCompraOrg } from "@/lib/metrikgraf/estoque/repo";
 import { importarLoteZeniteOrg } from "@/lib/metrikgraf/importador/repo";
-import { GET as getConfiguracoesRoute } from "@/app/api/v1/mg/configuracoes/route";
+import { loadOrcamentosContextoOrg } from "@/lib/metrikgraf/orcamentos/repo";
+import {
+  GET as getComprasRoute,
+  POST as postComprasRoute,
+} from "@/app/api/v1/mg/compras/route";
+import {
+  GET as getEstoqueRoute,
+  POST as postEstoqueRoute,
+} from "@/app/api/v1/mg/estoque/route";
+import {
+  GET as getConfiguracoesRoute,
+  PUT as putConfiguracoesRoute,
+} from "@/app/api/v1/mg/configuracoes/route";
 import { POST as postEmitirFiscalRoute } from "@/app/api/v1/mg/fiscal/emitir/route";
 
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
@@ -48,7 +69,13 @@ const FORN_ORG_B = "77777777-7777-4777-8777-777777777702";
 
 type Row = Record<string, unknown>;
 
-function criarBancoEmMemoria(seed?: Partial<Record<string, Row[]>>) {
+function criarBancoEmMemoria(
+  seed?: Partial<Record<string, Row[]>>,
+  hooks?: {
+    failTables?: Record<string, { code?: string; message: string }>;
+    onSelect?: (table: string, columns: string) => void;
+  },
+) {
   let seqId = 1;
   const genUuid = (n: number) =>
     `aaaaaaaa-bbbb-4ccc-8ddd-${String(n).padStart(12, "0")}`;
@@ -214,8 +241,12 @@ function criarBancoEmMemoria(seed?: Partial<Record<string, Row[]>>) {
     mg_financeiro_lancamentos: [],
     mg_documentos_fiscais: [],
     mg_rkw_despesas_mensais: [],
+    mg_rkw_centros_custo: [],
     mg_maquinas: [],
     mg_acabamentos: [],
+    mg_formulas: [],
+    mg_os_pagamentos: [],
+    catalog_products: [],
     ...(seed ?? {}),
   };
 
@@ -231,6 +262,10 @@ function criarBancoEmMemoria(seed?: Partial<Record<string, Row[]>>) {
       (tables[tableName] ?? []).filter((r) => filters.every((fn) => fn(r)));
 
     const execute = async () => {
+      const injectedErr = hooks?.failTables?.[tableName];
+      if (injectedErr) {
+        return { data: null, error: injectedErr };
+      }
       const list = (tables[tableName] ??= []);
 
       if (op === "insert" && payload) {
@@ -306,7 +341,8 @@ function criarBancoEmMemoria(seed?: Partial<Record<string, Row[]>>) {
     };
 
     const chain: Record<string, unknown> = {
-      select() {
+      select(columns = "*") {
+        hooks?.onSelect?.(tableName, columns);
         return chain;
       },
       insert(data: Row | Row[]) {
@@ -670,5 +706,461 @@ describe("Task 7 Guard — Trava Fiscal Cliente Avulso, Boleto PDF, Estoque/Comp
       "utf8",
     );
     expect(fiscalSettingsPage).toMatch(/roleAtLeast\(activeOrg\.role,\s*["']manager["']\)/);
+  });
+
+  it("8. [Finding 1 - Regra 4a] Compras e Estoque ocultam custos (incluindo variacoes_extras[].custoUnitario) e bloqueiam escrita de custos/NF por agent", async () => {
+    const compraId = "88888888-8888-4888-8888-888888888801";
+    const db = criarBancoEmMemoria({
+      mg_substratos: [
+        {
+          id: SUBSTRATO_ID,
+          organization_id: ORG_ID,
+          nome: "Couché 170g",
+          categoria: "papeis",
+          unidade_consumo: "folha",
+          custo_unitario: 2.75,
+          estoque_atual: 100,
+          estoque_minimo: 10,
+          regras_calculo_json: {
+            variacoes_extras: [
+              { id: "var-1", nome: "Fosco", custoUnitario: 3.9, estoqueAtual: 40 },
+            ],
+          },
+          ativo: true,
+        },
+      ],
+      mg_insumos_estoque: [
+        {
+          id: "88888888-8888-4888-8888-888888888802",
+          organization_id: ORG_ID,
+          codigo: "INS-01",
+          nome: "Ilhós",
+          categoria: "almoxarifado",
+          unidade: "un",
+          estoque_atual: 50,
+          estoque_minimo: 10,
+          custo_unitario: 12.5,
+          ativo: true,
+        },
+      ],
+      mg_compras_pedidos: [
+        {
+          id: compraId,
+          organization_id: ORG_ID,
+          numero_pedido: "CP-100",
+          fornecedor_id: FORN_ORG_A,
+          fornecedor_nome: "Distribuidora Papel DF",
+          numero_nf: "NF-100",
+          data_emissao: "2026-11-20",
+          valor_total: 950,
+          status: "recebido",
+          atualizou_custo_substrato: true,
+          gerou_conta_pagar: true,
+        },
+      ],
+      mg_compras_itens: [
+        {
+          id: "88888888-8888-4888-8888-888888888803",
+          organization_id: ORG_ID,
+          compra_id: compraId,
+          entidade_tipo: "substrato",
+          entidade_id: SUBSTRATO_ID,
+          descricao: "Couché 170g",
+          unidade: "folha",
+          quantidade: 100,
+          custo_unitario: 9.5,
+          subtotal: 950,
+        },
+      ],
+      mg_estoque_movimentacoes: [
+        {
+          id: "88888888-8888-4888-8888-888888888804",
+          organization_id: ORG_ID,
+          entidade_tipo: "substrato",
+          entidade_id: SUBSTRATO_ID,
+          item_nome: "Couché 170g",
+          tipo: "ajuste_manual",
+          quantidade: 10,
+          custo_unitario: 2.75,
+          usuario_nome: "Operador",
+        },
+      ],
+    });
+    hoisted.createClient.mockResolvedValue(db);
+    hoisted.createAdminClient.mockReturnValue(db);
+
+    hoisted.requireRole.mockImplementation(async (minRole: string) => {
+      if (minRole === "manager" || minRole === "admin") {
+        return {
+          ok: false,
+          response: NextResponse.json({ error: { code: "forbidden" } }, { status: 403 }),
+        };
+      }
+      return {
+        ok: true,
+        user: {
+          id: USER_ID,
+          email: "operador@grafica.com",
+          full_name: "Operador Teste",
+          idioma: "pt-BR",
+          is_platform_admin: false,
+          support: false,
+        },
+        org: { orgId: ORG_ID, name: "MetrikGraf Teste", role: "agent" },
+      };
+    });
+
+    // GET /api/v1/mg/compras zera custos de compras, itens, insumos e variacoes_extras
+    const comprasRes = await getComprasRoute();
+    expect(comprasRes.status).toBe(200);
+    const comprasBody = (await comprasRes.json()) as {
+      data: {
+        podeVerCustos: boolean;
+        compras: Array<{ valor_total: number; itens: Array<{ custo_unitario: number; subtotal: number }> }>;
+        insumos: Array<{ custo_unitario: number }>;
+        substrates: Array<{ custo_unitario: number; regras_calculo_json: { variacoes_extras: Array<{ custoUnitario: number }> } }>;
+      };
+    };
+    expect(comprasBody.data.podeVerCustos).toBe(false);
+    expect(comprasBody.data.compras[0]?.valor_total).toBe(0);
+    expect(comprasBody.data.compras[0]?.itens[0]?.custo_unitario).toBe(0);
+    expect(comprasBody.data.compras[0]?.itens[0]?.subtotal).toBe(0);
+    expect(comprasBody.data.insumos[0]?.custo_unitario).toBe(0);
+    expect(comprasBody.data.substrates[0]?.custo_unitario).toBe(0);
+    expect(comprasBody.data.substrates[0]?.regras_calculo_json.variacoes_extras[0]?.custoUnitario).toBe(0);
+
+    // POST /api/v1/mg/compras registrar_compra bloqueado para agent (403)
+    const denyCompraRes = await postComprasRoute(
+      new NextRequest("http://localhost/api/v1/mg/compras", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "registrar_compra",
+          data: {
+            itens: [{ entidade_tipo: "substrato", entidade_id: SUBSTRATO_ID, descricao: "X", quantidade: 10, custo_unitario: 9 }],
+          },
+        }),
+      }),
+    );
+    expect(denyCompraRes.status).toBe(403);
+
+    // GET /api/v1/mg/estoque zera custos de insumos, movimentacoes e variacoes_extras
+    const estRes = await getEstoqueRoute();
+    expect(estRes.status).toBe(200);
+    const estBody = (await estRes.json()) as {
+      data: {
+        podeVerCustos: boolean;
+        insumos: Array<{ custo_unitario: number }>;
+        movimentacoes: Array<{ custo_unitario: number }>;
+        substrates: Array<{ custo_unitario: number; regras_calculo_json: { variacoes_extras: Array<{ custoUnitario: number }> } }>;
+      };
+    };
+    expect(estBody.data.podeVerCustos).toBe(false);
+    expect(estBody.data.insumos[0]?.custo_unitario).toBe(0);
+    expect(estBody.data.movimentacoes[0]?.custo_unitario).toBe(0);
+    expect(estBody.data.substrates[0]?.regras_calculo_json.variacoes_extras[0]?.custoUnitario).toBe(0);
+
+    // POST /api/v1/mg/estoque create_insumo por agent sanitiza custo_unitario para 0 no banco e resposta
+    const createInsRes = await postEstoqueRoute(
+      new NextRequest("http://localhost/api/v1/mg/estoque", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "create_insumo",
+          data: {
+            codigo: "INS-AGENT",
+            nome: "Cola Fria",
+            categoria: "almoxarifado",
+            unidade: "un",
+            estoque_atual: 5,
+            estoque_minimo: 1,
+            custo_unitario: 99.9,
+          },
+        }),
+      }),
+    );
+    expect(createInsRes.status).toBe(201);
+    const createdIns = (await createInsRes.json()) as { data: { custo_unitario: number } };
+    expect(createdIns.data.custo_unitario).toBe(0);
+    const savedAgentIns = db.tables.mg_insumos_estoque?.find((r) => r.codigo === "INS-AGENT");
+    expect(savedAgentIns?.custo_unitario).toBe(0);
+
+    // POST /api/v1/mg/estoque adjust_stock por agent zera movimentacao.custo_unitario na resposta sem alterar custo no banco
+    const adjRes = await postEstoqueRoute(
+      new NextRequest("http://localhost/api/v1/mg/estoque", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "adjust_stock",
+          data: { entidade_tipo: "substrato", entidade_id: SUBSTRATO_ID, delta: 5, custo_unitario: 999 },
+        }),
+      }),
+    );
+    expect(adjRes.status).toBe(200);
+    const adjBody = (await adjRes.json()) as { data: { estoque_atual: number; movimentacao: { custo_unitario: number } } };
+    expect(adjBody.data.estoque_atual).toBe(105);
+    expect(adjBody.data.movimentacao.custo_unitario).toBe(0);
+    expect(db.tables.mg_substratos?.[0]?.custo_unitario).toBe(2.75);
+
+    const comprasViewCode = readFileSync(
+      join(process.cwd(), "components/metrikgraf/compras/ComprasWorkspaceView.tsx"),
+      "utf8",
+    );
+    expect(comprasViewCode).not.toContain("custo_unitario: 1.5");
+    expect(comprasViewCode).toContain("Entrada de Nota Fiscal & Custos Restrita");
+  });
+
+  it("9. [Finding 2 - Ruling 4] Erros Supabase são propagados em company_people, companies, mg_fornecedores e orcamentos", async () => {
+    const contactPersonId = "33333333-3333-4333-8333-333333333399";
+    const dbCpErr = criarBancoEmMemoria(
+      {
+        contacts: [
+          {
+            id: CONTACT_NO_DOC_ID,
+            organization_id: ORG_ID,
+            person_id: contactPersonId,
+            name: "Contato Empresa",
+            cpf_cnpj: null,
+            is_merged_into: null,
+          },
+        ],
+      },
+      { failTables: { company_people: { message: "db timeout company_people" } } },
+    );
+    await expect(
+      validarClienteParaEmissaoFiscal(dbCpErr as never, ORG_ID, { contactId: CONTACT_NO_DOC_ID }),
+    ).rejects.toMatchObject({ status: 500 });
+
+    const dbCompErr = criarBancoEmMemoria(
+      {},
+      { failTables: { companies: { message: "db error companies" } } },
+    );
+    await expect(
+      vincularDadosFiscaisCliente(dbCompErr as never, ORG_ID, USER_ID, {
+        tipoPessoa: "PJ",
+        nomeRazao: "Gráfica Alfa Ltda",
+        cpfCnpj: "12.ABC.345/01DE-35",
+      }),
+    ).rejects.toMatchObject({ status: 500 });
+
+    const dbFornErr = criarBancoEmMemoria(
+      {},
+      { failTables: { mg_fornecedores: { message: "db error mg_fornecedores" } } },
+    );
+    await expect(
+      registrarCompraOrg(dbFornErr as never, ORG_ID, USER_ID, {
+        fornecedor_id: FORN_ORG_A,
+        itens: [{ entidade_tipo: "substrato", descricao: "Papel", quantidade: 10, custo_unitario: 1 }],
+      }),
+    ).rejects.toMatchObject({ status: 500 });
+
+    const dbOrcErr = criarBancoEmMemoria(
+      {},
+      { failTables: { mg_integracoes: { message: "db error mg_integracoes" } } },
+    );
+    hoisted.createAdminClient.mockReturnValue(dbOrcErr);
+    await expect(loadOrcamentosContextoOrg(dbOrcErr as never, ORG_ID)).rejects.toMatchObject({
+      status: 500,
+    });
+  });
+
+  it("10. [Finding 3] vincularDadosFiscaisCliente e FiscalClienteLinkModal validam CNPJ alfanumérico consistentemente", async () => {
+    const db = criarBancoEmMemoria();
+    const res = await vincularDadosFiscaisCliente(db as never, ORG_ID, USER_ID, {
+      tipoPessoa: "PJ",
+      osId: OS_ID,
+      nomeRazao: "Empresa Alfanumérica S/A",
+      cpfCnpj: "12.abc.345/01de-35",
+    });
+    expect(res.tipoPessoa).toBe("PJ");
+    expect(res.cpfCnpj).toBe("12.ABC.345/01DE-35");
+    expect(db.tables.companies?.find((c) => c.normalized_cnpj === "12ABC34501DE35")).toBeTruthy();
+
+    await expect(
+      vincularDadosFiscaisCliente(db as never, ORG_ID, USER_ID, {
+        tipoPessoa: "PJ",
+        nomeRazao: "Empresa Inválida",
+        cpfCnpj: "12.ABC.345/01DE-99",
+      }),
+    ).rejects.toMatchObject({ status: 422, code: "validation_failed" });
+
+    const modalCode = readFileSync(
+      join(process.cwd(), "components/metrikgraf/fiscal/FiscalClienteLinkModal.tsx"),
+      "utf8",
+    );
+    expect(modalCode).toContain("normalizeCnpj");
+    expect(modalCode).toContain("isValidCpfDigits");
+  });
+
+  it("11. [Finding 4] Contato excluído/stale ou fundido (is_merged_into) retorna 422 mg_cliente_fiscal_obrigatorio com contactId: null e bloqueia update em fundido", async () => {
+    const deletedContactId = "33333333-3333-4333-8333-333333333377";
+    const mergedContactId = "33333333-3333-4333-8333-333333333388";
+    const db = criarBancoEmMemoria({
+      contacts: [
+        {
+          id: mergedContactId,
+          organization_id: ORG_ID,
+          name: "Contato Fundido",
+          cpf_cnpj: "529.982.247-25",
+          is_merged_into: CONTACT_PF_ID,
+        },
+        {
+          id: CONTACT_PF_ID,
+          organization_id: ORG_ID,
+          name: "João da Silva",
+          cpf_cnpj: "529.982.247-25",
+          is_merged_into: null,
+        },
+      ],
+    });
+    hoisted.createClient.mockResolvedValue(db);
+    hoisted.createAdminClient.mockReturnValue(db);
+
+    // Contato excluído/stale não pode dar 404 — deve retornar 422 mg_cliente_fiscal_obrigatorio com contactId: null
+    const staleRes = await postEmitirFiscalRoute(
+      new NextRequest("http://localhost/api/v1/mg/fiscal/emitir", {
+        method: "POST",
+        body: JSON.stringify({
+          tipo_documento: "nfe",
+          contact_id: deletedContactId,
+          valor_total: 250,
+          descricao_itens: "Folders",
+        }),
+      }),
+    );
+    expect(staleRes.status).toBe(422);
+    const staleBody = (await staleRes.json()) as {
+      error: { code: string; details?: { missingContact?: boolean; contactId?: string | null } };
+    };
+    expect(staleBody.error.code).toBe("mg_cliente_fiscal_obrigatorio");
+    expect(staleBody.error.details?.missingContact).toBe(true);
+    expect(staleBody.error.details?.contactId).toBeNull();
+
+    // Contato fundido (is_merged_into != null) também retorna 422 com missingContact: true e contactId: null
+    const mergedRes = await postEmitirFiscalRoute(
+      new NextRequest("http://localhost/api/v1/mg/fiscal/emitir", {
+        method: "POST",
+        body: JSON.stringify({
+          tipo_documento: "nfe",
+          contact_id: mergedContactId,
+          valor_total: 250,
+          descricao_itens: "Folders",
+        }),
+      }),
+    );
+    expect(mergedRes.status).toBe(422);
+    const mergedBody = (await mergedRes.json()) as {
+      error: { code: string; details?: { missingContact?: boolean; contactId?: string | null } };
+    };
+    expect(mergedBody.error.code).toBe("mg_cliente_fiscal_obrigatorio");
+    expect(mergedBody.error.details?.missingContact).toBe(true);
+    expect(mergedBody.error.details?.contactId).toBeNull();
+
+    // vincularDadosFiscaisCliente recusa atualizar um contato fundido (is_merged_into != null)
+    await expect(
+      vincularDadosFiscaisCliente(db as never, ORG_ID, USER_ID, {
+        tipoPessoa: "PF",
+        contactId: mergedContactId,
+        nomeRazao: "Tentativa Fundido",
+        cpfCnpj: "529.982.247-25",
+      }),
+    ).rejects.toMatchObject({ status: 404, code: "not_found" });
+  });
+
+  it("12. [Finding 5] inscricaoEstadual e enderecoCompleto são persistidos em mg_integracoes, exibidos na UI e usados na emissão fiscal", async () => {
+    const db = criarBancoEmMemoria();
+    hoisted.createClient.mockResolvedValue(db);
+    hoisted.createAdminClient.mockReturnValue(db);
+
+    const putRes = await putConfiguracoesRoute(
+      new NextRequest("http://localhost/api/v1/mg/configuracoes", {
+        method: "PUT",
+        body: JSON.stringify({
+          empresa: {
+            inscricaoEstadual: "0738190200999",
+            enderecoCompleto: "SIG Quadra 4 Lote 120 — Brasília/DF",
+          },
+        }),
+      }),
+    );
+    expect(putRes.status).toBe(200);
+    const putBody = (await putRes.json()) as {
+      data: { empresa: { inscricaoEstadual: string; enderecoCompleto: string } };
+    };
+    expect(putBody.data.empresa.inscricaoEstadual).toBe("0738190200999");
+    expect(putBody.data.empresa.enderecoCompleto).toBe("SIG Quadra 4 Lote 120 — Brasília/DF");
+
+    const loaded = await obterConfiguracoesGraficaOrg(db as never, ORG_ID);
+    expect(loaded.empresa.inscricaoEstadual).toBe("0738190200999");
+    expect(loaded.empresa.enderecoCompleto).toBe("SIG Quadra 4 Lote 120 — Brasília/DF");
+
+    const emitRes = await emitirDocumentoFiscalOuBoleto(db as never, db as never, ORG_ID, USER_ID, {
+      tipo_documento: "nfe",
+      contact_id: CONTACT_PF_ID,
+      valor_total: 400,
+      descricao_itens: "Impressos Gerais",
+    });
+    expect(emitRes.documento.xml_conteudo).toContain("<IE>0738190200999</IE>");
+
+    const settingsCode = readFileSync(
+      join(process.cwd(), "components/metrikgraf/configuracoes/FiscalSettingsView.tsx"),
+      "utf8",
+    );
+    expect(settingsCode).toContain("empresa.inscricaoEstadual");
+    expect(settingsCode).toContain("empresa.enderecoCompleto");
+
+    const sql9265 = readFileSync(
+      join(
+        process.cwd(),
+        "supabase/migrations/20261129000500_9265_mg_integracoes_service_role_hardening.sql",
+      ),
+      "utf8",
+    );
+    expect(sql9265).toMatch(/add\s+column\s+if\s+not\s+exists\s+inscricao_estadual\s+text/i);
+    expect(sql9265).toMatch(/add\s+column\s+if\s+not\s+exists\s+endereco_completo\s+text/i);
+  });
+
+  it("13. [Finding 6] listarFinanceiroOrg exclui pdf_base64 e baixa/estorno rejeitam status === 'cancelado' com 422", async () => {
+    const canceladoId = "99999999-9999-4999-8999-999999999901";
+    const selectColsByTable: Record<string, string[]> = {};
+    const db = criarBancoEmMemoria(
+      {
+        mg_financeiro_lancamentos: [
+          {
+            id: canceladoId,
+            organization_id: ORG_ID,
+            tipo: "receber",
+            origem: "manual",
+            descricao: "Título Cancelado",
+            valor_bruto: 200,
+            taxa_pct: 0,
+            valor_liquido: 200,
+            data_emissao: "2026-11-01",
+            data_vencimento: "2026-11-15",
+            status: "cancelado",
+            pdf_base64: "JVBERi0xLjQK...",
+          },
+        ],
+      },
+      {
+        onSelect(table, columns) {
+          (selectColsByTable[table] ??= []).push(columns);
+        },
+      },
+    );
+
+    const listRes = await listarFinanceiroOrg(db as never, ORG_ID);
+    expect(listRes.lancamentos).toHaveLength(1);
+    const finSelects = selectColsByTable.mg_financeiro_lancamentos ?? [];
+    expect(finSelects.length).toBeGreaterThan(0);
+    for (const cols of finSelects) {
+      expect(cols).not.toBe("*");
+      expect(cols).not.toContain("pdf_base64");
+    }
+
+    await expect(
+      darBaixaLancamentoOrg(db as never, ORG_ID, USER_ID, canceladoId),
+    ).rejects.toMatchObject({ status: 422, code: "validation_failed" });
+
+    await expect(
+      estornarLancamentoOrg(db as never, ORG_ID, USER_ID, canceladoId),
+    ).rejects.toMatchObject({ status: 422, code: "validation_failed" });
   });
 });

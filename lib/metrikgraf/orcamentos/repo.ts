@@ -615,7 +615,9 @@ export async function loadOrcamentosContextoOrg(
       .maybeSingle(),
     adminSupabase
       .from("mg_integracoes")
-      .select("inscricao_municipal, cep, cidade, uf, email_comercial")
+      .select(
+        "inscricao_estadual, inscricao_municipal, endereco_completo, cep, cidade, uf, email_comercial",
+      )
       .eq("organization_id", organizationId)
       .maybeSingle(),
     obterConfigFinanceiraOrg(supabase, organizationId),
@@ -640,16 +642,21 @@ export async function loadOrcamentosContextoOrg(
       .limit(300),
   ]);
 
+  if (orgRes.error) throwOrcPgError(orgRes.error, "consultar dados da organização");
+  if (integRes.error) throwOrcPgError(integRes.error, "consultar parâmetros fiscais da organização");
+
   const orgRow = (orgRes.data as Record<string, unknown> | null) ?? null;
   const integRow = (integRes.data as Record<string, unknown> | null) ?? null;
-  const enderecoInteg = [
-    integRow?.cidade && integRow?.uf
-      ? `${integRow.cidade}/${integRow.uf}`
-      : (integRow?.cidade ?? null),
-    integRow?.cep ? `CEP ${integRow.cep}` : null,
-  ]
-    .filter(Boolean)
-    .join(" • ");
+  const enderecoInteg =
+    (integRow?.endereco_completo ? String(integRow.endereco_completo).trim() : "") ||
+    [
+      integRow?.cidade && integRow?.uf
+        ? `${integRow.cidade}/${integRow.uf}`
+        : (integRow?.cidade ?? null),
+      integRow?.cep ? `CEP ${integRow.cep}` : null,
+    ]
+      .filter(Boolean)
+      .join(" • ");
 
   const tenantEmpresa: TenantEmpresaInfo = {
     ...DEFAULT_TENANT_EMPRESA,
@@ -661,7 +668,8 @@ export async function loadOrcamentosContextoOrg(
       (orgRow?.legal_name ? String(orgRow.legal_name) : null) ??
       DEFAULT_TENANT_EMPRESA.razaoSocial,
     cnpj: (orgRow?.cnpj ? String(orgRow.cnpj) : null) ?? DEFAULT_TENANT_EMPRESA.cnpj,
-    inscricaoEstadual: "ISENTO",
+    inscricaoEstadual:
+      (integRow?.inscricao_estadual ? String(integRow.inscricao_estadual) : null) ?? "ISENTO",
     telefoneWhatsapp:
       (integRow?.email_comercial ? String(integRow.email_comercial) : null) ??
       DEFAULT_TENANT_EMPRESA.telefoneWhatsapp,

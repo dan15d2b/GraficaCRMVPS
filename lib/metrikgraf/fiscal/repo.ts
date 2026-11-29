@@ -192,7 +192,7 @@ export async function validarClienteParaEmissaoFiscal(
   const contactDocCheck = isValidFiscalDoc(ct.cpf_cnpj);
 
   if (!contactDocCheck.valid && ct.person_id && isUuid(ct.person_id)) {
-    const { data: cpRow } = await supabase
+    const { data: cpRow, error: cpErr } = await supabase
       .from("company_people")
       .select("company_id")
       .eq("organization_id", orgId)
@@ -201,6 +201,7 @@ export async function validarClienteParaEmissaoFiscal(
       .limit(1)
       .maybeSingle();
 
+    if (cpErr) throwPgError(cpErr, "consultar vínculo empresa-pessoa");
     const linkedCompanyId = (cpRow as { company_id?: string } | null)?.company_id;
     if (linkedCompanyId) {
       return validarClienteParaEmissaoFiscal(supabase, orgId, {
@@ -294,9 +295,25 @@ export async function vincularDadosFiscaisCliente(
       orgId,
       "Lançamento financeiro",
     ),
-    assertOrgRecordExists(supabase, "contacts", d.contactId, orgId, "Contato"),
     assertOrgRecordExists(supabase, "companies", d.companyId, orgId, "Empresa"),
   ]);
+
+  if (d.contactId) {
+    if (!isUuid(d.contactId)) {
+      throw new RepoError("validation_failed", "Contato inválido.", 422);
+    }
+    const { data: ctAlive, error: ctAliveErr } = await supabase
+      .from("contacts")
+      .select("id")
+      .eq("id", d.contactId)
+      .eq("organization_id", orgId)
+      .is("is_merged_into", null)
+      .maybeSingle();
+    if (ctAliveErr) throwPgError(ctAliveErr, "validar Contato");
+    if (!ctAlive) {
+      throw new RepoError("not_found", "Contato não encontrado(a) para esta organização.", 404);
+    }
+  }
 
   const rawDoc = d.cpfCnpj.trim();
   const digits = onlyDigits(rawDoc);
@@ -381,7 +398,8 @@ export async function vincularDadosFiscaisCliente(
         .from("contacts")
         .update(contactPayload)
         .eq("organization_id", orgId)
-        .eq("id", savedContactId);
+        .eq("id", savedContactId)
+        .is("is_merged_into", null);
       if (updCtErr) throwPgError(updCtErr, "atualizar dados fiscais do contato");
     } else {
       const { data: insCt, error: insCtErr } = await supabase
@@ -401,12 +419,13 @@ export async function vincularDadosFiscaisCliente(
   } else {
     // PJ -> tabela companies
     if (!savedCompanyId && normalizedCnpj) {
-      const { data: existingComp } = await supabase
+      const { data: existingComp, error: compLookupErr } = await supabase
         .from("companies")
         .select("id")
         .eq("organization_id", orgId)
         .eq("normalized_cnpj", normalizedCnpj)
         .maybeSingle();
+      if (compLookupErr) throwPgError(compLookupErr, "consultar empresa por CNPJ");
       if (existingComp) savedCompanyId = String((existingComp as { id: string }).id);
     }
 
@@ -463,7 +482,8 @@ export async function vincularDadosFiscaisCliente(
           endereco_fiscal_json: enderecoFiscalJson,
         })
         .eq("organization_id", orgId)
-        .eq("id", savedContactId);
+        .eq("id", savedContactId)
+        .is("is_merged_into", null);
       if (ctUpdErr) throwPgError(ctUpdErr, "atualizar resumo fiscal no contato vinculado");
     }
   }
@@ -639,7 +659,6 @@ export async function emitirDocumentoFiscalOuBoleto(
       orgId,
       "Lançamento financeiro",
     ),
-    assertOrgRecordExists(supabase, "contacts", d.contact_id, orgId, "Contato"),
     assertOrgRecordExists(supabase, "companies", d.company_id, orgId, "Empresa"),
   ]);
 
@@ -705,7 +724,7 @@ export async function emitirDocumentoFiscalOuBoleto(
       {
         missingContact: validacao.missingContact,
         missingDocument: validacao.missingDocument,
-        contactId: resolvedContactId,
+        contactId: validacao.missingContact ? null : resolvedContactId,
         companyId: resolvedCompanyId,
         osId: d.os_id,
         financeiroLancamentoId: d.financeiro_lancamento_id,
@@ -740,24 +759,41 @@ export async function emitirDocumentoFiscalOuBoleto(
     true,
   );
 
+  const regimeRaw = String(intRow?.regime_tributario ?? "simples_nacional");
+  const regimeTributario =
+    regimeRaw === "lucro_presumido" || regimeRaw === "mei" || regimeRaw === "lucro_real"
+      ? regimeRaw
+      : ("simples_nacional" as const);
+  const iePersistida = intRow?.inscricao_estadual ? String(intRow.inscricao_estadual).trim() : "";
+  const enderecoPersistido = intRow?.endereco_completo
+    ? String(intRow.endereco_completo).trim()
+    : "";
+
   const empresa: TenantEmpresaConfig = {
     nomeFantasia: String(orgRow?.display_name ?? DEFAULT_TENANT_EMPRESA.nomeFantasia),
     razaoSocial: String(
       orgRow?.legal_name ?? orgRow?.display_name ?? DEFAULT_TENANT_EMPRESA.razaoSocial,
     ),
     cnpj: String(orgRow?.cnpj ?? DEFAULT_TENANT_EMPRESA.cnpj),
-    inscricaoEstadual: "ISENTO",
+    inscricaoEstadual: iePersistida || "ISENTO",
     inscricaoMunicipal: intRow?.inscricao_municipal ? String(intRow.inscricao_municipal) : "",
     cnae: intRow?.cnae ? String(intRow.cnae) : "",
-    regimeTributario: "simples_nacional",
+    regimeTributario,
     telefoneWhatsapp: intRow?.email_comercial ? String(intRow.email_comercial) : "",
     emailComercial: intRow?.email_comercial ? String(intRow.email_comercial) : "",
-    enderecoCompleto: [
-      intRow?.cidade && intRow?.uf ? `${intRow.cidade}/${intRow.uf}` : "",
-      intRow?.cep ? `CEP ${intRow.cep}` : "",
-    ]
-      .filter(Boolean)
-      .join(" • ") || DEFAULT_TENANT_EMPRESA.enderecoCompleto,
+    enderecoCompleto:
+      enderecoPersistido ||
+      [
+        intRow?.cidade && intRow?.uf
+          ? `${intRow.cidade}/${intRow.uf}`
+          : intRow?.cidade
+            ? String(intRow.cidade)
+            : "",
+        intRow?.cep ? `CEP ${intRow.cep}` : "",
+      ]
+        .filter(Boolean)
+        .join(" • ") ||
+      DEFAULT_TENANT_EMPRESA.enderecoCompleto,
     cidade: intRow?.cidade ? String(intRow.cidade) : "Brasília",
     uf: intRow?.uf ? String(intRow.uf) : "DF",
     cep: intRow?.cep ? String(intRow.cep) : "",

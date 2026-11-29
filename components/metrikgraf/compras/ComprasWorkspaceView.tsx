@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Building2, Check, Plus, RefreshCw, ShoppingBag, Trash2 } from "lucide-react";
+import { Building2, Check, Lock, Plus, RefreshCw, ShoppingBag, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
 import { PillNav } from "@/components/metrikgraf/ui/MotionPrimitives";
@@ -32,6 +32,7 @@ export function ComprasWorkspaceView() {
   const [tab, setTab] = useState<"compras" | "fornecedores">("compras");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [podeVerCustos, setPodeVerCustos] = useState(false);
 
   const [fornecedores, setFornecedores] = useState<FornecedorRecord[]>([]);
   const [compras, setCompras] = useState<CompraPedidoRecord[]>([]);
@@ -53,8 +54,8 @@ export function ComprasWorkspaceView() {
       descricao: "",
       unidade: "folha",
       quantidade: 100,
-      custo_unitario: 1.5,
-      subtotal: 150,
+      custo_unitario: 0,
+      subtotal: 0,
     },
   ]);
 
@@ -77,6 +78,7 @@ export function ComprasWorkspaceView() {
       setCompras(Array.isArray(data.compras) ? data.compras : []);
       setSubstrates(Array.isArray(data.substrates) ? data.substrates : []);
       setInsumos(Array.isArray(data.insumos) ? data.insumos : []);
+      setPodeVerCustos(Boolean(data.podeVerCustos));
       setFornecedorId((cur) => cur || forns[0]?.id || "");
     } catch (err) {
       toast.error(extractMgApiError(err, t("Erro ao carregar compras e fornecedores.")));
@@ -191,8 +193,8 @@ export function ComprasWorkspaceView() {
           descricao: "",
           unidade: "folha",
           quantidade: 100,
-          custo_unitario: 1.5,
-          subtotal: 150,
+          custo_unitario: 0,
+          subtotal: 0,
         },
       ]);
       toast.success(`${created.numero_pedido}: ${t("entrada de compra e estoque gravada!")}`);
@@ -233,14 +235,15 @@ export function ComprasWorkspaceView() {
 
       {tab === "compras" && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <form
-            onSubmit={(e) => void handleRegistrarCompra(e)}
-            className="space-y-3 rounded-2xl border p-4 lg:col-span-6"
-            style={{
-              backgroundColor: "var(--crm-surface)",
-              borderColor: "var(--crm-border)",
-            }}
-          >
+          {podeVerCustos ? (
+            <form
+              onSubmit={(e) => void handleRegistrarCompra(e)}
+              className="space-y-3 rounded-2xl border p-4 lg:col-span-6"
+              style={{
+                backgroundColor: "var(--crm-surface)",
+                borderColor: "var(--crm-border)",
+              }}
+            >
             <div className="flex items-center gap-2 text-sm font-bold">
               <ShoppingBag className="h-4 w-4" style={{ color: "var(--crm-accent)" }} />
               {t("Lançar Entrada de Compra / NF")}
@@ -296,8 +299,8 @@ export function ComprasWorkspaceView() {
                         descricao: "",
                         unidade: "folha",
                         quantidade: 50,
-                        custo_unitario: 1,
-                        subtotal: 50,
+                        custo_unitario: 0,
+                        subtotal: 0,
                       },
                     ])
                   }
@@ -359,12 +362,12 @@ export function ComprasWorkspaceView() {
                                   descricao: found?.nome ?? row.descricao,
                                   unidade: found?.unidade_consumo ?? "folha",
                                   custo_unitario:
-                                    found && found.custo_unitario > 0
+                                    podeVerCustos && found && found.custo_unitario > 0
                                       ? found.custo_unitario
                                       : row.custo_unitario,
                                   subtotal:
                                     row.quantidade *
-                                    (found && found.custo_unitario > 0
+                                    (podeVerCustos && found && found.custo_unitario > 0
                                       ? found.custo_unitario
                                       : row.custo_unitario),
                                 }
@@ -382,12 +385,12 @@ export function ComprasWorkspaceView() {
                                   descricao: found?.nome ?? row.descricao,
                                   unidade: found?.unidade ?? "un",
                                   custo_unitario:
-                                    found && found.custo_unitario > 0
+                                    podeVerCustos && found && found.custo_unitario > 0
                                       ? found.custo_unitario
                                       : row.custo_unitario,
                                   subtotal:
                                     row.quantidade *
-                                    (found && found.custo_unitario > 0
+                                    (podeVerCustos && found && found.custo_unitario > 0
                                       ? found.custo_unitario
                                       : row.custo_unitario),
                                 }
@@ -512,6 +515,26 @@ export function ComprasWorkspaceView() {
               )
             </button>
           </form>
+          ) : (
+            <div
+              className="flex flex-col items-center justify-center gap-2 rounded-2xl border p-6 text-center text-xs lg:col-span-6"
+              style={{
+                backgroundColor: "var(--crm-surface)",
+                borderColor: "var(--crm-border)",
+                color: "var(--crm-text-muted)",
+              }}
+            >
+              <Lock className="h-5 w-5" style={{ color: "var(--crm-text-subtle)" }} />
+              <div className="font-bold" style={{ color: "var(--crm-text)" }}>
+                {t("Entrada de Nota Fiscal & Custos Restrita")}
+              </div>
+              <p className="max-w-sm">
+                {t(
+                  "Lançamento de notas fiscais de compra, alteração de custos unitários e valores financeiros disponível apenas para Gerentes e Administradores.",
+                )}
+              </p>
+            </div>
+          )}
 
           <div
             className="space-y-3 rounded-2xl border p-4 lg:col-span-6"
@@ -543,13 +566,19 @@ export function ComprasWorkspaceView() {
                         {c.numero_pedido} {c.numero_nf ? `• NF ${c.numero_nf}` : ""} —{" "}
                         {c.fornecedor_nome}
                       </span>
-                      <span className="font-mono">{formatBRL(c.valor_total)}</span>
+                      {podeVerCustos && (
+                        <span className="font-mono">{formatBRL(c.valor_total)}</span>
+                      )}
                     </div>
                     <div className="mt-1 text-[11px]" style={{ color: "var(--crm-text-muted)" }}>
-                      {c.itens.length} {t("item(ns)")} •{" "}
-                      {c.atualizou_custo_substrato
-                        ? t("Custo atualizado no motor")
-                        : t("Só saldo")}{" "}
+                      {c.itens.length} {t("item(ns)")}
+                      {podeVerCustos
+                        ? ` • ${
+                            c.atualizou_custo_substrato
+                              ? t("Custo atualizado no motor")
+                              : t("Só saldo")
+                          }`
+                        : ""}{" "}
                       •{" "}
                       {new Date(`${c.data_emissao.slice(0, 10)}T12:00:00`).toLocaleDateString(
                         locale,

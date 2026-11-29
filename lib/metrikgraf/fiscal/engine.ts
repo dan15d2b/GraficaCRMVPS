@@ -1,3 +1,4 @@
+import { documentoDoPagador } from "@/lib/cobranca/documento";
 import { formatLinhaDigitavel } from "@/lib/metrikgraf/financeiro/boletoParser";
 import type {
   BoletoProvedor,
@@ -153,6 +154,53 @@ function sanitizePixAscii(raw: string, fallback: string, maxLen: number): string
   return (ascii || fallback).slice(0, maxLen);
 }
 
+function tlv(id: string, value: string): string {
+  const len = String(value.length).padStart(2, "0");
+  return `${id}${len}${value}`;
+}
+
+export function crc16Ccitt(payload: string): string {
+  let crc = 0xffff;
+  for (let i = 0; i < payload.length; i++) {
+    crc ^= payload.charCodeAt(i) << 8;
+    for (let bit = 0; bit < 8; bit++) {
+      if ((crc & 0x8000) !== 0) {
+        crc = ((crc << 1) ^ 0x1021) & 0xffff;
+      } else {
+        crc = (crc << 1) & 0xffff;
+      }
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4, "0");
+}
+
+export function buildPixPayload(params: {
+  pixChave: string;
+  valor: number;
+  merchantName: string;
+  merchantCity: string;
+  txid?: string;
+}): string {
+  const key = params.pixChave.trim();
+  const maiContent = `${tlv("00", "br.gov.bcb.pix")}${tlv("01", key)}`;
+  const txid =
+    (params.txid?.replace(/[^A-Za-z0-9]/g, "") || "METRIKGRAF").slice(0, 25) || "***";
+  const addData = tlv("62", tlv("05", txid));
+  const body = [
+    tlv("00", "01"),
+    tlv("26", maiContent),
+    tlv("52", "0000"),
+    tlv("53", "986"),
+    tlv("54", params.valor.toFixed(2)),
+    tlv("58", "BR"),
+    tlv("59", params.merchantName),
+    tlv("60", params.merchantCity),
+    addData,
+    "6304",
+  ].join("");
+  return `${body}${crc16Ccitt(body)}`;
+}
+
 function buildNfeXmlV4(params: {
   chave: string;
   empresa: TenantEmpresaConfig;
@@ -166,12 +214,15 @@ function buildNfeXmlV4(params: {
   descricao: string;
   ambiente: "homologacao" | "producao";
 }): string {
-  const cnpjEmit = params.empresa.cnpj.replace(/\D/g, "").padStart(14, "0");
-  const docDest = params.clienteDoc.replace(/\D/g, "");
+  const cnpjEmit = params.empresa.cnpj
+    .replace(/[.\-/\s]/g, "")
+    .toUpperCase()
+    .padStart(14, "0");
+  const docDest = params.clienteDoc.replace(/[.\-/\s]/g, "").toUpperCase();
   const destTag =
     docDest.length === 14
-      ? `<CNPJ>${docDest}</CNPJ>`
-      : `<CPF>${docDest.padStart(11, "0")}</CPF>`;
+      ? `<CNPJ>${escapeXml(docDest)}</CNPJ>`
+      : `<CPF>${escapeXml(docDest.padStart(11, "0"))}</CPF>`;
   const valStr = params.valor.toFixed(2);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <NFe xmlns="http://www.portalfiscal.inf.br/nfe">
@@ -237,8 +288,8 @@ export function emitirDocumentoFiscalOuCobranca(params: {
   avisoProvedor?: string;
   documento: DocumentoFiscalCobrancaRecord;
 } {
-  const docDigits = (params.cliente.cpfCnpj ?? "").replace(/\D/g, "");
-  if (!docDigits || (docDigits.length !== 11 && docDigits.length !== 14)) {
+  const docClean = documentoDoPagador(params.cliente.cpfCnpj ?? "");
+  if (!docClean) {
     return {
       ok: false,
       error: "Cliente sem CPF/CNPJ válido cadastrado para emissão fiscal/boleto.",
@@ -263,10 +314,17 @@ export function emitirDocumentoFiscalOuCobranca(params: {
       nossoNumero: numBoleto,
     });
     const pixChave =
-      params.integracoes.boletoChavePix?.trim() || params.empresa.cnpj.replace(/\D/g, "");
+      params.integracoes.boletoChavePix?.trim() ||
+      params.empresa.cnpj.replace(/[.\-/\s]/g, "").toUpperCase();
     const merchantName = sanitizePixAscii(params.empresa.nomeFantasia, "GRAFICA CRM", 25);
     const merchantCity = sanitizePixAscii(params.empresa.cidade, "BRASILIA", 15);
-    const pixCopiaCola = `00020126360014br.gov.bcb.pix0114${pixChave}520400005303986540${valor.toFixed(2)}5802BR59${String(merchantName.length).padStart(2, "0")}${merchantName}60${String(merchantCity.length).padStart(2, "0")}${merchantCity}6304ABCD`;
+    const pixCopiaCola = buildPixPayload({
+      pixChave,
+      valor,
+      merchantName,
+      merchantCity,
+      txid: `BOL${numBoleto}`,
+    });
 
     const boletoCredsConfigured =
       params.hasBoletoCreds ??
@@ -346,7 +404,7 @@ export function emitirDocumentoFiscalOuCobranca(params: {
         chave: chave!,
         empresa: params.empresa,
         clienteNome: params.cliente.nomeRazao,
-        clienteDoc: docDigits,
+        clienteDoc: docClean,
         numero,
         serie: params.integracoes.sefazSerieNfe,
         valor,

@@ -520,6 +520,21 @@ export function EstoqueWorkspaceView() {
               style={{ borderColor: "var(--crm-border-strong)" }}
             />
           </label>
+          {podeVerCustos && (
+            <label className="text-[11px] font-semibold">
+              {t("Custo Unit. (R$)")}
+              <NumericInput
+                min={0}
+                decimals={2}
+                value={novoInsumo.custo_unitario}
+                onValueChange={(v) =>
+                  setNovoInsumo({ ...novoInsumo, custo_unitario: v })
+                }
+                className="mt-1 h-8 w-full rounded border px-2 text-xs font-mono"
+                style={{ borderColor: "var(--crm-border-strong)" }}
+              />
+            </label>
+          )}
           <div className="flex items-end gap-2">
             <button
               type="submit"
