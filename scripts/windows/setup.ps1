@@ -1,4 +1,8 @@
 # Bootstrap local do MetrikGraf CRM Integrado (PowerShell 5.1+)
+param(
+    [switch]$RunLegacyMigrationUp
+)
+
 $ErrorActionPreference = "Stop"
 
 $scriptDir = $PSScriptRoot
@@ -121,6 +125,133 @@ function Get-SupabaseLocalCredentials {
     }
 }
 
+function Start-SupabaseWithoutLegacyMigrations {
+    $migrationsDir = Join-Path $repoRoot "supabase\migrations"
+    $backupRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("mg-migrations-backup-" + [guid]::NewGuid().ToString("N"))
+    $backupMigrations = Join-Path $backupRoot "migrations"
+    $moved = $false
+
+    if (Test-Path $migrationsDir) {
+        New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
+        Move-Item -Path $migrationsDir -Destination $backupMigrations
+        New-Item -ItemType Directory -Path $migrationsDir -Force | Out-Null
+        $moved = $true
+    }
+
+    try {
+        Invoke-NativeChecked -Label "npx supabase start" -Command { & npx supabase start }
+    } finally {
+        if ($moved -and (Test-Path $backupMigrations)) {
+            if (Test-Path $migrationsDir) {
+                Remove-Item -Path $migrationsDir -Recurse -Force
+            }
+            Move-Item -Path $backupMigrations -Destination $migrationsDir
+            if (Test-Path $backupRoot) {
+                Remove-Item -Path $backupRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+function Get-SupabaseDbContainerName {
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $names = (& docker ps --filter "name=supabase_db_" --format "{{.Names}}" 2>$null)
+    $exitCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevPref
+
+    if ($exitCode -ne 0 -or $null -eq $names) {
+        return $null
+    }
+
+    foreach ($line in $names) {
+        $trimmed = ([string]$line).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($trimmed)) {
+            return $trimmed
+        }
+    }
+    return $null
+}
+
+function Invoke-PsqlFileInContainer {
+    param(
+        [string]$ContainerName,
+        [string]$LocalSqlPath,
+        [string]$Label
+    )
+    if (-not (Test-Path $LocalSqlPath)) {
+        Fail-Setup "Arquivo SQL nao encontrado: $LocalSqlPath"
+    }
+    $remotePath = "/tmp/mg-setup-" + [guid]::NewGuid().ToString("N") + ".sql"
+    Invoke-NativeChecked -Label "docker cp ($Label)" -Command { & docker cp $LocalSqlPath "${ContainerName}:${remotePath}" }
+    try {
+        Invoke-NativeChecked -Label "psql ($Label)" -Command {
+            & docker exec $ContainerName psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f $remotePath
+        }
+    } finally {
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        & docker exec $ContainerName rm -f $remotePath 2>$null | Out-Null
+        $ErrorActionPreference = $prevPref
+    }
+}
+
+function Invoke-DatabaseBootstrap {
+    $dbContainer = Get-SupabaseDbContainerName
+    if ([string]::IsNullOrWhiteSpace($dbContainer)) {
+        Fail-Setup "Container Postgres local (supabase_db_*) nao encontrado em execucao."
+    }
+    Write-Step "Container Postgres detectado: $dbContainer"
+
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $orgCheck = (& docker exec $dbContainer psql -U postgres -d postgres -tAc "SELECT COALESCE(to_regclass('public.organizations')::text, '');" 2>$null | Out-String).Trim()
+    $checkExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevPref
+
+    if ($checkExit -ne 0) {
+        Fail-Setup "Falha ao verificar tabela public.organizations no container $dbContainer."
+    }
+
+    if ($orgCheck -ne "organizations" -and $orgCheck -ne "public.organizations") {
+        Write-Step "Banco zerado detectado (public.organizations ausente). Habilitando extensoes e aplicando supabase/baseline.sql..."
+        $extSql = 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS citext; CREATE EXTENSION IF NOT EXISTS pg_trgm;'
+        Invoke-NativeChecked -Label "criar extensoes Postgres" -Command {
+            & docker exec $dbContainer psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c $extSql
+        }
+
+        $baselinePath = Join-Path $repoRoot "supabase\baseline.sql"
+        Invoke-PsqlFileInContainer -ContainerName $dbContainer -LocalSqlPath $baselinePath -Label "supabase/baseline.sql"
+    } else {
+        Write-Step "Tabela public.organizations ja existe; pulando supabase/baseline.sql."
+    }
+
+    $mgMigrations = Get-ChildItem -Path (Join-Path $repoRoot "supabase\migrations") -Filter "20261129000*_926*.sql" -File | Sort-Object Name
+    if ($mgMigrations.Count -eq 0) {
+        Fail-Setup "Nenhuma migration da Grafica (20261129000*_926*.sql) encontrada em supabase/migrations."
+    }
+
+    foreach ($mig in $mgMigrations) {
+        Write-Step "Aplicando migration $($mig.Name)..."
+        Invoke-PsqlFileInContainer -ContainerName $dbContainer -LocalSqlPath $mig.FullName -Label $mig.Name
+
+        if ($mig.Name -match "^(\d{14})_(.+)\.sql$") {
+            $ver = $Matches[1]
+            $migName = $Matches[2]
+            $regSql = "DO `$`$ BEGIN IF to_regclass('supabase_migrations.schema_migrations') IS NOT NULL THEN INSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('$ver', '$migName') ON CONFLICT (version) DO NOTHING; END IF; END `$`$;"
+            $prevReg = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            & docker exec $dbContainer psql -U postgres -d postgres -c $regSql 2>$null | Out-Null
+            $ErrorActionPreference = $prevReg
+        }
+    }
+
+    $prevReload = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & docker exec $dbContainer psql -U postgres -d postgres -c "NOTIFY pgrst, 'reload schema';" 2>$null | Out-Null
+    $ErrorActionPreference = $prevReload
+}
+
 function Update-EnvLocalFile {
     param(
         [string]$EnvPath,
@@ -235,7 +366,7 @@ try {
     Invoke-NativeChecked -Label "npx pnpm install" -Command { & npx pnpm install }
 
     Write-Step "Subindo Supabase local (npx supabase start)..."
-    Invoke-NativeChecked -Label "npx supabase start" -Command { & npx supabase start }
+    Start-SupabaseWithoutLegacyMigrations
 
     Write-Step "Lendo credenciais locais do Supabase..."
     $creds = Get-SupabaseLocalCredentials
@@ -244,15 +375,20 @@ try {
     Write-Step "Atualizando .env.local preservando chaves opcionais..."
     Update-EnvLocalFile -EnvPath $envLocalPath -Credentials $creds
 
-    Write-Step "Aplicando migrations (npx supabase migration up)..."
-    Invoke-NativeChecked -Label "npx supabase migration up" -Command { & npx supabase migration up }
+    Write-Step "Aplicando baseline e migrations da Grafica no Postgres local..."
+    Invoke-DatabaseBootstrap
+
+    if ($RunLegacyMigrationUp) {
+        Write-Step "Executando npx supabase migration up (modo legado opcional)..."
+        Invoke-NativeChecked -Label "npx supabase migration up" -Command { & npx supabase migration up }
+    }
 
     $seedScript = Join-Path $repoRoot "scripts\seed-mg-presets.ts"
     if (Test-Path $seedScript) {
         Write-Step "Executando seed de presets MetrikGraf..."
         Invoke-NativeChecked -Label "npx tsx scripts/seed-mg-presets.ts" -Command { & npx tsx scripts/seed-mg-presets.ts }
     } else {
-        Write-Step "scripts/seed-mg-presets.ts ainda nao existe; pulando seed."
+        Write-Step "scripts/seed-mg-presets.ts nao encontrado; pulando seed."
     }
 
     Write-Host ""

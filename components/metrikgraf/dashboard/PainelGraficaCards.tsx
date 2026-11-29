@@ -1,0 +1,228 @@
+"use client";
+
+import React from "react";
+import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Calculator,
+  ClipboardList,
+  Cpu,
+  Wallet,
+} from "lucide-react";
+import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
+import { SpotlightCard } from "@/components/metrikgraf/ui/MotionPrimitives";
+import { useT } from "@/hooks/i18n/useT";
+import { apiClient } from "@/lib/api/client";
+import { formatBRL, formatNumberBR } from "@/lib/metrikgraf/format";
+import type { DashboardGraficaResumo } from "@/lib/metrikgraf/relatorios/repo";
+
+export function PainelGraficaCards({ orgId }: { orgId?: string | null }) {
+  const t = useT();
+
+  const { data, isLoading, isError, error } = useQuery({
+    queryKey: ["mg-painel-dashboard", orgId ?? "default"],
+    queryFn: async () => {
+      const res = await apiClient.get<{ data: DashboardGraficaResumo }>("/api/v1/mg/dashboard");
+      return res.data;
+    },
+    refetchInterval: 30_000,
+    enabled: orgId === undefined ? true : Boolean(orgId),
+  });
+
+  if (isError) {
+    return (
+      <div
+        role="status"
+        className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-red-500"
+      >
+        {extractMgApiError(error, t("Não foi possível carregar os indicadores da gráfica."))}
+      </div>
+    );
+  }
+
+  if (isLoading || !data) {
+    return (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {[0, 1, 2].map((idx) => (
+          <div
+            key={idx}
+            className="h-24 animate-pulse rounded-xl border border-border bg-surface p-3"
+          />
+        ))}
+      </div>
+    );
+  }
+
+  const topMaquinas = data.maquinasOcupacao.slice(0, 3);
+  const hasFinanceiro = data.financeiro !== null;
+  const gridCols = hasFinanceiro
+    ? "grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+    : "grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
+
+  return (
+    <section aria-label={t("Resumo operacional da gráfica")} className={`grid ${gridCols}`}>
+      {/* Card 1: O.S. Ativas */}
+      <SpotlightCard className="rounded-xl border p-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-text-muted">
+            <ClipboardList className="h-4 w-4 text-primary" />
+            <span>{t("O.S. Ativas")}</span>
+          </div>
+          <Link
+            href="/app/producao"
+            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-primary hover:underline"
+          >
+            {t("Produção")}
+            <ArrowUpRight className="h-3 w-3" />
+          </Link>
+        </div>
+        <div className="mt-2 flex items-baseline justify-between gap-2">
+          <span className="font-mono text-2xl font-bold tabular-nums">
+            {data.ordensServico.ativas}
+          </span>
+          {data.ordensServico.atrasadas > 0 ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold text-red-500">
+              <AlertTriangle className="h-3 w-3" />
+              {data.ordensServico.atrasadas} {t("em atraso")}
+            </span>
+          ) : (
+            <span className="text-[11px] text-text-muted">{t("Prazos em dia")}</span>
+          )}
+        </div>
+        <div className="mt-1.5 text-[11px] text-text-muted">
+          {t("Em produção:")}{" "}
+          <span className="font-mono font-semibold text-foreground">
+            {formatBRL(data.ordensServico.valorEmProducao)}
+          </span>
+        </div>
+      </SpotlightCard>
+
+      {/* Card 2: Máquinas Mais Ocupadas */}
+      <SpotlightCard className="rounded-xl border p-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-text-muted">
+            <Cpu className="h-4 w-4 text-primary" />
+            <span>{t("Máquinas Mais Ocupadas")}</span>
+          </div>
+          <Link
+            href="/app/producao"
+            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-primary hover:underline"
+          >
+            {t("Ver fila")}
+            <ArrowUpRight className="h-3 w-3" />
+          </Link>
+        </div>
+        {topMaquinas.length === 0 ? (
+          <p className="mt-3 text-xs text-text-muted">{t("Nenhuma máquina ativa cadastrada.")}</p>
+        ) : (
+          <ul className="mt-2 space-y-1.5">
+            {topMaquinas.map((maq) => (
+              <li key={maq.id} className="text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium">{maq.nome}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-text-muted">
+                    {formatNumberBR(maq.horasAlocadas, 1, 1)}h ({formatNumberBR(maq.ocupacaoPct, 0, 1)}%)
+                  </span>
+                </div>
+                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-elevated">
+                  <div
+                    className="h-full rounded-full bg-primary transition-all"
+                    style={{ width: `${Math.min(100, Math.max(4, maq.ocupacaoPct))}%` }}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </SpotlightCard>
+
+      {/* Card 3: Orçamentos Aguardando */}
+      <SpotlightCard className="rounded-xl border p-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-text-muted">
+            <Calculator className="h-4 w-4 text-primary" />
+            <span>{t("Orçamentos Aguardando")}</span>
+          </div>
+          <Link
+            href="/app/orcamentos"
+            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-primary hover:underline"
+          >
+            {t("Orçamentos")}
+            <ArrowUpRight className="h-3 w-3" />
+          </Link>
+        </div>
+        <div className="mt-2 flex items-baseline justify-between gap-2">
+          <span className="font-mono text-2xl font-bold tabular-nums">
+            {data.orcamentos.emAbertoCount}
+          </span>
+          <span className="font-mono text-xs font-semibold text-foreground">
+            {formatBRL(data.orcamentos.valorEmAberto)}
+          </span>
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
+          <span>
+            {data.orcamentos.enviadoCount} {t("enviados")} • {data.orcamentos.rascunhoCount}{" "}
+            {t("rascunhos")}
+          </span>
+          {data.alertasEstoque.length > 0 && (
+            <Link
+              href="/app/estoque"
+              className="inline-flex items-center gap-1 font-semibold text-amber-600 hover:underline"
+            >
+              <AlertTriangle className="h-3 w-3" />
+              {data.alertasEstoque.length} {t("estoque baixo")}
+            </Link>
+          )}
+        </div>
+      </SpotlightCard>
+
+      {/* Card 4: Financeiro & Boletos (exclusivo manager+ — Regra 4a) */}
+      {data.financeiro !== null && (
+        <SpotlightCard className="rounded-xl border p-3.5">
+          <div data-testid="painel-grafica-financeiro-card">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-text-muted">
+              <Wallet className="h-4 w-4 text-primary" />
+              <span>{t("Boletos a Vencer")}</span>
+            </div>
+            <Link
+              href="/app/financeiro"
+              className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-primary hover:underline"
+            >
+              {t("Financeiro")}
+              <ArrowUpRight className="h-3 w-3" />
+            </Link>
+          </div>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono text-xl font-bold tabular-nums">
+              {formatBRL(data.financeiro.saldoMes)}
+            </span>
+            <span className="text-[11px] font-medium text-text-muted">
+              {t("Margem média:")}{" "}
+              <span className="font-mono font-semibold text-foreground">
+                {formatNumberBR(data.financeiro.margemMediaPct, 1, 1)}%
+              </span>
+            </span>
+          </div>
+          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+            {data.financeiro.boletosVencidosCount > 0 ? (
+              <span className="font-semibold text-red-500">
+                {data.financeiro.boletosVencidosCount} {t("vencidos")} (
+                {formatBRL(data.financeiro.boletosVencidosValor)})
+              </span>
+            ) : (
+              <span className="text-text-muted">{t("Nenhum boleto vencido")}</span>
+            )}
+            <span className="text-text-muted">
+              7d: {data.financeiro.boletosVencendo7dCount} (
+              {formatBRL(data.financeiro.boletosVencendo7dValor)})
+            </span>
+          </div>
+          </div>
+        </SpotlightCard>
+      )}
+    </section>
+  );
+}
