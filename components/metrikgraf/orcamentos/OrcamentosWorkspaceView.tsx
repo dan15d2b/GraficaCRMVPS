@@ -1,0 +1,549 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { OrcamentoEditorView } from "@/components/metrikgraf/orcamentos/OrcamentoEditorView";
+import {
+  MemoriaCalculoModal,
+  MultiQtdModal,
+} from "@/components/metrikgraf/orcamentos/OrcamentoModals";
+import { OrcamentoPdfA4Modal } from "@/components/metrikgraf/orcamentos/OrcamentoPdfA4Modal";
+import { OrcamentosListView } from "@/components/metrikgraf/orcamentos/OrcamentosListView";
+import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
+import { useT } from "@/hooks/i18n/useT";
+import { apiClient } from "@/lib/api/client";
+import type { FinishRecord, MachineRecord, SubstrateRecord } from "@/lib/metrikgraf/cadastros/defaults";
+import type { ClienteRecord, ProdutoTemplateRecord } from "@/lib/metrikgraf/comercial/defaults";
+import {
+  calcularOrcamentoCompleto,
+  type CalculatedOrcamentoResult,
+  type CatalogoCalculo,
+} from "@/lib/metrikgraf/orcamentos/calculator";
+import {
+  createBlankOrcamento,
+  DEFAULT_CONFIG_FINANCEIRA_COMPLETA,
+  DEFAULT_TENANT_EMPRESA,
+  formatCodigoOrcamento,
+  type ConfigFinanceiraCompleta,
+  type OrcamentoRecord,
+  type TenantEmpresaInfo,
+} from "@/lib/metrikgraf/orcamentos/defaults";
+import type { OrcamentoStatus } from "@/lib/metrikgraf/validators/orcamentos";
+
+interface OrcamentosBootstrapResponse {
+  orcamentos: OrcamentoRecord[];
+  tenantEmpresa: TenantEmpresaInfo;
+  configFinanceira: ConfigFinanceiraCompleta;
+  clientes: ClienteRecord[];
+  tiposOrcamento: ProdutoTemplateRecord[];
+  machines: MachineRecord[];
+  substrates: SubstrateRecord[];
+  finishes: FinishRecord[];
+  podeVerCustos?: boolean;
+}
+
+interface OrcamentosWorkspaceViewProps {
+  podeVerCustos: boolean;
+  initialParams?: {
+    leadId?: string;
+    contactId?: string;
+    conversationId?: string;
+    orcamentoId?: string;
+  };
+}
+
+export function OrcamentosWorkspaceView({
+  podeVerCustos,
+  initialParams,
+}: OrcamentosWorkspaceViewProps) {
+  const t = useT();
+  const router = useRouter();
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [savingContact, setSavingContact] = useState(false);
+  const [generatingProposal, setGeneratingProposal] = useState(false);
+  const [showInactive, setShowInactive] = useState(false);
+
+  const [orcamentos, setOrcamentos] = useState<OrcamentoRecord[]>([]);
+  const [tenantEmpresa, setTenantEmpresa] = useState<TenantEmpresaInfo>(DEFAULT_TENANT_EMPRESA);
+  const [configFinanceira, setConfigFinanceira] = useState<ConfigFinanceiraCompleta>(
+    DEFAULT_CONFIG_FINANCEIRA_COMPLETA,
+  );
+  const [clientes, setClientes] = useState<ClienteRecord[]>([]);
+  const [tiposOrcamento, setTiposOrcamento] = useState<ProdutoTemplateRecord[]>([]);
+  const [machines, setMachines] = useState<MachineRecord[]>([]);
+  const [substrates, setSubstrates] = useState<SubstrateRecord[]>([]);
+  const [finishes, setFinishes] = useState<FinishRecord[]>([]);
+
+  const [activeDraft, setActiveDraft] = useState<OrcamentoRecord | null>(null);
+  const [latestServerCalc, setLatestServerCalc] = useState<CalculatedOrcamentoResult | null>(null);
+  const [pdfPreviewTarget, setPdfPreviewTarget] = useState<OrcamentoRecord | null>(null);
+  const [pdfServerCalc, setPdfServerCalc] = useState<CalculatedOrcamentoResult | null>(null);
+  const [memoriaOpen, setMemoriaOpen] = useState(false);
+  const [multiQtdItemIdx, setMultiQtdItemIdx] = useState<number | null>(null);
+
+  const deepLinkAppliedRef = useRef(false);
+
+  const catalog: CatalogoCalculo = useMemo(
+    () => ({ machines, substrates, finishes }),
+    [machines, substrates, finishes],
+  );
+
+  const fetchData = useCallback(
+    async (withInactive: boolean) => {
+      setLoading(true);
+      try {
+        const res = await apiClient.get<OrcamentosBootstrapResponse>(
+          `/api/v1/mg/orcamentos?includeInactive=${withInactive ? "true" : "false"}`,
+        );
+        const list = Array.isArray(res.orcamentos) ? res.orcamentos : [];
+        setOrcamentos(list);
+        if (res.tenantEmpresa) setTenantEmpresa(res.tenantEmpresa);
+        if (res.configFinanceira) setConfigFinanceira(res.configFinanceira);
+        if (Array.isArray(res.clientes)) setClientes(res.clientes);
+        if (Array.isArray(res.tiposOrcamento)) setTiposOrcamento(res.tiposOrcamento);
+        if (Array.isArray(res.machines)) setMachines(res.machines);
+        if (Array.isArray(res.substrates)) setSubstrates(res.substrates);
+        if (Array.isArray(res.finishes)) setFinishes(res.finishes);
+
+        if (!deepLinkAppliedRef.current && initialParams) {
+          deepLinkAppliedRef.current = true;
+          if (initialParams.orcamentoId) {
+            const match = list.find((o) => o.id === initialParams.orcamentoId);
+            if (match) {
+              setActiveDraft(structuredClone(match));
+              return;
+            }
+          }
+          if (initialParams.leadId || initialParams.contactId || initialParams.conversationId) {
+            const nextSeq =
+              list.reduce((m, o) => Math.max(m, o.numeroSequencial), 1000) + 1;
+            const linkedClient = initialParams.contactId
+              ? (res.clientes ?? []).find((c) => c.id === initialParams.contactId) ?? null
+              : null;
+            const blank = createBlankOrcamento({
+              nextNumeroSeq: nextSeq,
+              cliente: linkedClient,
+              produto: res.tiposOrcamento?.[0] ?? null,
+              catalog: {
+                machines: res.machines ?? [],
+                substrates: res.substrates ?? [],
+                finishes: res.finishes ?? [],
+              },
+            });
+            setActiveDraft({
+              ...blank,
+              contactId: initialParams.contactId ?? linkedClient?.id ?? null,
+              leadId: initialParams.leadId ?? null,
+              conversationId: initialParams.conversationId ?? null,
+            });
+          }
+        }
+      } catch (err) {
+        toast.error(extractMgApiError(err, t("Erro ao carregar orçamentos técnicos.")));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [initialParams, t],
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void fetchData(showInactive);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchData, showInactive]);
+
+  const handleCreateNew = () => {
+    const nextSeq = orcamentos.reduce((m, o) => Math.max(m, o.numeroSequencial), 1000) + 1;
+    const blank = createBlankOrcamento({
+      nextNumeroSeq: nextSeq,
+      cliente: null,
+      produto: tiposOrcamento[0] ?? null,
+      catalog,
+    });
+    setLatestServerCalc(null);
+    setActiveDraft(blank);
+  };
+
+  const handleDuplicate = (src: OrcamentoRecord) => {
+    const nextSeq = orcamentos.reduce((m, o) => Math.max(m, o.numeroSequencial), 1000) + 1;
+    const clone: OrcamentoRecord = {
+      ...structuredClone(src),
+      id: `new-orc-${Date.now()}`,
+      proposalId: null,
+      numeroSequencial: nextSeq,
+      revisao: 1,
+      codigoExibicao: formatCodigoOrcamento(nextSeq, 1),
+      status: "rascunho",
+      enviadoWhatsappEm: null,
+      criadoEm: new Date().toISOString(),
+      atualizadoEm: new Date().toISOString(),
+      isNew: true,
+    };
+    setLatestServerCalc(null);
+    setActiveDraft(clone);
+    toast.info(t("Cópia aberta para edição. Clique em Gravar para salvar no histórico."));
+  };
+
+  const persistOrcamento = async (
+    target: OrcamentoRecord,
+    asNewRevision = false,
+  ): Promise<{ record: OrcamentoRecord; calculated?: CalculatedOrcamentoResult } | null> => {
+    const body = { ...target, incrementRevisao: asNewRevision };
+    const isNew = Boolean(target.isNew);
+    const res = isNew
+      ? await apiClient.post<{ record: OrcamentoRecord; calculated?: CalculatedOrcamentoResult }>(
+          "/api/v1/mg/orcamentos",
+          body,
+        )
+      : await apiClient.patch<{ record: OrcamentoRecord; calculated?: CalculatedOrcamentoResult }>(
+          `/api/v1/mg/orcamentos/${target.id}`,
+          body,
+        );
+
+    const saved = res.record;
+    setActiveDraft(saved);
+    if (res.calculated) setLatestServerCalc(res.calculated);
+    setOrcamentos((prev) => {
+      const idx = prev.findIndex((o) => o.id === saved.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = saved;
+        return copy;
+      }
+      return [saved, ...prev];
+    });
+    return res;
+  };
+
+  const handleSave = async (asNewRevision = false) => {
+    if (!activeDraft) return;
+    if (activeDraft.cliente.nomeRazao.trim().length < 2) {
+      toast.error(t("Informe o nome do cliente (mínimo 2 caracteres)."));
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await persistOrcamento(activeDraft, asNewRevision);
+      if (res) {
+        toast.success(
+          asNewRevision
+            ? `${t("Nova revisão salva:")} #${res.record.codigoExibicao}`
+            : `${t("Orçamento salvo:")} #${res.record.codigoExibicao}`,
+        );
+      }
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao gravar orçamento.")));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveAsContact = async () => {
+    if (!activeDraft) return;
+    if (activeDraft.cliente.nomeRazao.trim().length < 2) {
+      toast.error(t("Informe o nome do cliente antes de salvar como contato."));
+      return;
+    }
+
+    setSavingContact(true);
+    try {
+      let current = activeDraft;
+      if (current.isNew) {
+        const savedRes = await persistOrcamento(current, false);
+        if (!savedRes) return;
+        current = savedRes.record;
+      }
+
+      const contactRes = await apiClient.post<{ contactId: string; created: boolean }>(
+        `/api/v1/mg/orcamentos/${current.id}/salvar-contato`,
+        {},
+      );
+      const updatedDraft: OrcamentoRecord = {
+        ...current,
+        contactId: contactRes.contactId,
+        cliente: {
+          ...current.cliente,
+          clienteId: contactRes.contactId,
+        },
+      };
+      setActiveDraft(updatedDraft);
+      setOrcamentos((prev) =>
+        prev.map((o) => (o.id === updatedDraft.id ? updatedDraft : o)),
+      );
+      toast.success(
+        contactRes.created
+          ? t("Contato cadastrado no CRM e vinculado ao orçamento.")
+          : t("Contato já existente localizado no CRM e vinculado ao orçamento."),
+      );
+      void fetchData(showInactive);
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao salvar cliente como contato.")));
+    } finally {
+      setSavingContact(false);
+    }
+  };
+
+  const handleGenerateProposal = async () => {
+    if (!activeDraft) return;
+    if (activeDraft.cliente.nomeRazao.trim().length < 2) {
+      toast.error(t("Informe o nome do cliente antes de gerar a proposta comercial."));
+      return;
+    }
+
+    setGeneratingProposal(true);
+    try {
+      const savedRes = await persistOrcamento(activeDraft, false);
+      if (!savedRes) return;
+      const saved = savedRes.record;
+
+      const propRes = await apiClient.post<{
+        proposalId: string;
+        contactId: string;
+        leadId: string;
+        proposalUrl: string;
+        updatedProposal: boolean;
+      }>(`/api/v1/mg/orcamentos/${saved.id}/gerar-proposta`, {});
+
+      const linked: OrcamentoRecord = {
+        ...saved,
+        contactId: propRes.contactId,
+        leadId: propRes.leadId,
+        proposalId: propRes.proposalId,
+        cliente: {
+          ...saved.cliente,
+          clienteId: propRes.contactId,
+        },
+      };
+      setActiveDraft(linked);
+      setOrcamentos((prev) => prev.map((o) => (o.id === linked.id ? linked : o)));
+
+      toast.success(
+        propRes.updatedProposal
+          ? t("Proposta comercial atualizada no CRM.")
+          : t("Proposta comercial gerada no CRM."),
+        {
+          action: {
+            label: t("Abrir Proposta"),
+            onClick: () => router.push(propRes.proposalUrl),
+          },
+        },
+      );
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao gerar proposta comercial.")));
+    } finally {
+      setGeneratingProposal(false);
+    }
+  };
+
+  const handleChangeStatus = async (orc: OrcamentoRecord, status: OrcamentoStatus) => {
+    try {
+      const res = await apiClient.patch<{ record: OrcamentoRecord }>(
+        `/api/v1/mg/orcamentos/${orc.id}`,
+        { status },
+      );
+      const saved = res.record;
+      setOrcamentos((prev) => prev.map((o) => (o.id === saved.id ? saved : o)));
+      toast.success(t("Status do orçamento atualizado."));
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao alterar status.")));
+    }
+  };
+
+  const handleInactivate = async (orc: OrcamentoRecord) => {
+    try {
+      await apiClient.delete(`/api/v1/mg/orcamentos/${orc.id}`);
+      toast.success(t("Orçamento inativado."));
+      await fetchData(showInactive);
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao inativar orçamento.")));
+    }
+  };
+
+  const handleOpenPdfPreview = async (orc: OrcamentoRecord) => {
+    setPdfPreviewTarget(orc);
+    if (podeVerCustos) {
+      setPdfServerCalc(calcularOrcamentoCompleto(orc, catalog, configFinanceira));
+      return;
+    }
+    if (activeDraft && orc.id === activeDraft.id && latestServerCalc) {
+      setPdfServerCalc(latestServerCalc);
+      return;
+    }
+    try {
+      const res = await apiClient.post<{ calculated?: CalculatedOrcamentoResult }>(
+        "/api/v1/mg/orcamentos/calcular",
+        orc,
+      );
+      if (res?.calculated) setPdfServerCalc(res.calculated);
+    } catch {
+      setPdfServerCalc(null);
+    }
+  };
+
+  const activeCalculatedForModals = useMemo(() => {
+    if (!activeDraft) return null;
+    if (podeVerCustos) {
+      return calcularOrcamentoCompleto(activeDraft, catalog, configFinanceira);
+    }
+    return latestServerCalc;
+  }, [activeDraft, podeVerCustos, catalog, configFinanceira, latestServerCalc]);
+
+  const pdfCalculated = useMemo(() => {
+    if (!pdfPreviewTarget) return null;
+    if (podeVerCustos) {
+      return calcularOrcamentoCompleto(pdfPreviewTarget, catalog, configFinanceira);
+    }
+    if (pdfServerCalc) return pdfServerCalc;
+    return {
+      itens: pdfPreviewTarget.itens.map((it) => ({
+        itemId: it.id,
+        tituloServico: it.tituloServico,
+        quantidade: it.quantidade,
+        unidadeComercial: it.unidadeComercial,
+        prazoDiasUteis: it.prazoDiasUteis,
+        planos: [],
+        acabamentos: [],
+        custoSubstratoTotal: 0,
+        custoImpressaoTotal: 0,
+        custoMaquinaRkwTotal: 0,
+        custoMetalonTotal: 0,
+        custoAcabamentosTotal: 0,
+        custoInsumosAvulsosTotal: 0,
+        custoInstalacaoTotal: 0,
+        custoMatrizesTotal: 0,
+        custoTotalItem: 0,
+        rkwRows: [],
+        areaTotalM2: 0,
+        perimetroTotalM: 0,
+        folhasBrutasTotal: 0,
+        valorVendaItemComTaxas: pdfPreviewTarget.valorTotalCalculado ?? 0,
+        valorUnitarioFinal:
+          (pdfPreviewTarget.valorTotalCalculado ?? 0) / Math.max(1, it.quantidade || 1),
+      })),
+      custoMaterialTotal: 0,
+      custoMaquinaRkwTotal: 0,
+      custoAcabamentosTotal: 0,
+      custoInstalacaoTotal: 0,
+      custoMatrizesInsumosTotal: 0,
+      custoTotal: 0,
+      impostosAplicadosPct: 0,
+      margemConfiguradaPct: 0,
+      taxaPagamentoPct: 0,
+      valorVendaAvista: pdfPreviewTarget.valorTotalCalculado ?? 0,
+      valorCalculadoComTaxas: pdfPreviewTarget.valorTotalCalculado ?? 0,
+      valorFinalComTaxas: pdfPreviewTarget.valorTotalCalculado ?? 0,
+      valorParcela:
+        pdfPreviewTarget.formaPagamento === "CartaoCredito" && pdfPreviewTarget.parcelasCredito > 1
+          ? (pdfPreviewTarget.valorTotalCalculado ?? 0) / pdfPreviewTarget.parcelasCredito
+          : (pdfPreviewTarget.valorTotalCalculado ?? 0),
+      exigeEntrada:
+        pdfPreviewTarget.condicaoPagamento === "sinal_50_50" ||
+        pdfPreviewTarget.condicaoPagamento === "entrada_personalizada",
+      valorEntrada: 0,
+      valorSaldo: pdfPreviewTarget.valorTotalCalculado ?? 0,
+      lucroLiquidoReal: 0,
+      margemRealSobreVendaPct: 0,
+      semaforoMargem: pdfPreviewTarget.semaforoMargem ?? "indigo_saudavel",
+      hasTotalManualOverride: false,
+      overridesDetectados: [],
+    } satisfies CalculatedOrcamentoResult;
+  }, [pdfPreviewTarget, podeVerCustos, catalog, configFinanceira, pdfServerCalc]);
+
+  return (
+    <div className="space-y-4">
+      {!activeDraft ? (
+        <OrcamentosListView
+          orcamentos={orcamentos}
+          loading={loading}
+          showInactive={showInactive}
+          margemMinimaAlertaPct={configFinanceira.margem_minima_alerta_pct ?? 20}
+          podeVerCustos={podeVerCustos}
+          onToggleInactive={(show) => setShowInactive(show)}
+          onRefresh={() => void fetchData(showInactive)}
+          onNewOrcamento={handleCreateNew}
+          onOpenEditor={(o) => {
+            setLatestServerCalc(null);
+            setActiveDraft(structuredClone(o));
+          }}
+          onDuplicate={handleDuplicate}
+          onPreviewPdf={(o) => void handleOpenPdfPreview(o)}
+          onChangeStatus={(o, st) => void handleChangeStatus(o, st)}
+          onInactivate={(o) => void handleInactivate(o)}
+        />
+      ) : (
+        <OrcamentoEditorView
+          draft={activeDraft}
+          onChangeDraft={setActiveDraft}
+          clientes={clientes}
+          tiposOrcamento={tiposOrcamento}
+          catalog={catalog}
+          configFinanceira={configFinanceira}
+          podeVerCustos={podeVerCustos}
+          saving={saving}
+          savingContact={savingContact}
+          generatingProposal={generatingProposal}
+          onBackToList={() => {
+            setActiveDraft(null);
+            setLatestServerCalc(null);
+          }}
+          onSave={(asRev) => void handleSave(asRev)}
+          onSaveAsContact={() => void handleSaveAsContact()}
+          onGenerateProposal={() => void handleGenerateProposal()}
+          onOpenPdf={() => void handleOpenPdfPreview(activeDraft)}
+          onOpenMemoria={() => setMemoriaOpen(true)}
+          onOpenMultiQtd={(itemIdx) => setMultiQtdItemIdx(itemIdx)}
+          onCalculatedChange={setLatestServerCalc}
+        />
+      )}
+
+      {pdfPreviewTarget && pdfCalculated && (
+        <OrcamentoPdfA4Modal
+          open={Boolean(pdfPreviewTarget)}
+          onClose={() => {
+            setPdfPreviewTarget(null);
+            setPdfServerCalc(null);
+          }}
+          orcamento={pdfPreviewTarget}
+          calculado={pdfCalculated}
+          empresa={tenantEmpresa}
+        />
+      )}
+
+      {podeVerCustos && activeDraft && activeCalculatedForModals && (
+        <MemoriaCalculoModal
+          open={memoriaOpen}
+          onClose={() => setMemoriaOpen(false)}
+          orcamento={activeDraft}
+          calculado={activeCalculatedForModals}
+          podeVerCustos={podeVerCustos}
+        />
+      )}
+
+      {activeDraft && multiQtdItemIdx !== null && (
+        <MultiQtdModal
+          open={multiQtdItemIdx !== null}
+          onClose={() => setMultiQtdItemIdx(null)}
+          orcamento={activeDraft}
+          itemIndex={multiQtdItemIdx}
+          catalog={catalog}
+          configFinanceira={configFinanceira}
+          podeVerCustos={podeVerCustos}
+          onApplyQuantidade={(qtd) => {
+            setActiveDraft({
+              ...activeDraft,
+              itens: activeDraft.itens.map((it, idx) =>
+                idx === multiQtdItemIdx ? { ...it, quantidade: qtd } : it,
+              ),
+            });
+          }}
+        />
+      )}
+    </div>
+  );
+}

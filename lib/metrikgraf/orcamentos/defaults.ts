@@ -4,6 +4,7 @@ import {
   findProfileForSubstrateCode,
 } from "@/lib/metrikgraf/catalog/substrateVariations";
 import type { ClienteRecord, ConfigFinanceiraResumo, ProdutoTemplateRecord } from "@/lib/metrikgraf/comercial/defaults";
+import type { SemaforoMargem } from "@/lib/metrikgraf/engine";
 import { calcularOrcamentoCompleto } from "@/lib/metrikgraf/orcamentos/calculator";
 import type {
   ClienteSnapshot,
@@ -38,6 +39,8 @@ export interface OrcamentoRecord extends OrcamentoPayload {
   numeroSequencial: number;
   revisao: number;
   codigoExibicao: string;
+  semaforoMargem?: SemaforoMargem;
+  enviadoWhatsappEm?: string | null;
   ativo: boolean;
   criadoEm: string;
   atualizadoEm: string;
@@ -177,6 +180,7 @@ export function formatCodigoOrcamento(numeroSeq: number, revisao: number): strin
 }
 
 export function clientRecordToSnapshot(cli: ClienteRecord): ClienteSnapshot {
+  const email = (cli as { email?: string | null }).email ?? null;
   return {
     clienteId: cli.id,
     tipoPessoa: cli.tipo_pessoa,
@@ -189,6 +193,7 @@ export function clientRecordToSnapshot(cli: ClienteRecord): ClienteSnapshot {
     telefoneEmpresa: cli.telefone_empresa ?? null,
     solicitanteNome: cli.solicitante_nome ?? cli.nome_razao,
     telefoneSolicitante: cli.telefone_solicitante,
+    email,
     enderecoCompleto: cli.endereco_completo ?? null,
   };
 }
@@ -420,14 +425,15 @@ export function createBlankOrcamento(params: {
         clienteId: null,
         tipoPessoa: "PJ" as const,
         grupoCliente: "empresa" as const,
-        nomeRazao: "Cliente Balcão / Novo Orçamento",
+        nomeRazao: "",
         nomeFantasia: null,
         cpfCnpj: null,
-        inscricaoEstadual: "ISENTO",
+        inscricaoEstadual: null,
         inscricaoMunicipal: null,
         telefoneEmpresa: null,
-        solicitanteNome: "Atendimento",
-        telefoneSolicitante: "(61) 99999-0000",
+        solicitanteNome: "",
+        telefoneSolicitante: "",
+        email: null,
         enderecoCompleto: null,
       };
 
@@ -435,12 +441,16 @@ export function createBlankOrcamento(params: {
 
   return {
     id: `new-orc-${Date.now()}`,
+    contactId: params.cliente?.id ?? null,
+    leadId: null,
+    conversationId: null,
+    proposalId: null,
     numeroSequencial: numSeq,
     revisao: 1,
     codigoExibicao: formatCodigoOrcamento(numSeq, 1),
     status: "rascunho",
     validadeDias: 30,
-    vendedorNome: "Daniel Brito",
+    vendedorNome: "Atendimento Comercial",
     cliente,
     formaPagamento: "Pix",
     condicaoPagamento: "a_vista",

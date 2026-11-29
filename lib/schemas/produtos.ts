@@ -145,6 +145,31 @@ const fotos = z
     });
   });
 
+export const configTecnicaGraficaSchema = z
+  .object({
+    preset_codigo: z.string().trim().max(100).nullable().optional(),
+    margem_padrao_pct: z.number().finite().min(0).max(95).nullable().optional(),
+    impostos_padrao_pct: z.number().finite().min(0).max(95).nullable().optional(),
+    largura_padrao_cm: z.number().finite().positive().max(5000).nullable().optional(),
+    altura_padrao_cm: z.number().finite().positive().max(5000).nullable().optional(),
+    sangria_padrao_mm: z.number().finite().min(0).max(150).nullable().optional(),
+    trava_fibra: z.boolean().optional(),
+    exige_paginas: z.boolean().optional(),
+    exige_vias: z.boolean().optional(),
+    substrato_padrao_codigo: z.string().trim().max(120).nullable().optional(),
+    maquina_padrao_codigo: z.string().trim().max(120).nullable().optional(),
+    acabamentos_padrao_codigos: z.array(z.string().trim().max(120)).max(50).optional(),
+    planos_padrao_json: z.array(z.record(z.string(), z.unknown())).optional(),
+    acabamentos_comuns_json: z.array(z.unknown()).optional(),
+    ncm_padrao: z.string().trim().max(16).nullable().optional(),
+    cfop_padrao: z.string().trim().max(8).nullable().optional(),
+    csosn_cst_padrao: z.string().trim().max(8).nullable().optional(),
+    codigo_servico_municipal: z.string().trim().max(24).nullable().optional(),
+  })
+  .passthrough();
+
+export type ConfigTecnicaGrafica = z.infer<typeof configTecnicaGraficaSchema>;
+
 export const produtoCreateSchema = z.object({
   codigo,
   nome,
@@ -172,6 +197,8 @@ export const produtoCreateSchema = z.object({
   imagem_url: z.string().trim().url().max(2000).optional(),
   /** As URLs das fotos, na ordem da capa (ver `fotos` acima). */
   fotos: fotos.optional(),
+  /** Parâmetros técnicos gráficos opcionais para cálculo nos orçamentos MetrikGraf. */
+  config_tecnica_grafica: configTecnicaGraficaSchema.nullable().optional(),
 });
 
 /** Tudo opcional: o PATCH muda o que veio e não encosta no resto. */
@@ -197,10 +224,11 @@ export interface Produto {
   imagem_url: string | null;
   /** Caminhos em `catalog-photos`, na ordem da tela (migration 0390). */
   fotos: string[];
+  config_tecnica_grafica?: ConfigTecnicaGrafica | null;
   updated_at: string;
 }
 
 /** As colunas que a tela e a rota leem — uma lista, não duas. */
 export const COLUNAS_DO_PRODUTO =
   "id, codigo, nome, descricao, marca, categoria, preco_cents, moeda, custo_cents, " +
-  "controla_estoque, quantidade, ativo, origem, imagem_url, fotos, updated_at";
+  "controla_estoque, quantidade, ativo, origem, imagem_url, fotos, config_tecnica_grafica, updated_at";

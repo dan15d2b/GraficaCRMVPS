@@ -25,7 +25,7 @@ import {
   formatDimensionsLabel,
   type SubstrateVariationCandidate,
 } from "@/lib/metrikgraf/catalog/substrateVariations";
-import type { ConfigFinanceiraCompleta, OrcamentoRecord } from "@/lib/metrikgraf/orcamentos/defaults";
+import type { ConfigFinanceiraCompleta } from "@/lib/metrikgraf/orcamentos/defaults";
 import type {
   FormaPagamentoOrcamento,
   OrcamentoAcabamentoDraft,
@@ -1719,7 +1719,7 @@ export function calcularOrcamentoCompleto(
 }
 
 export function calcularSimulacaoMultiQtd(
-  orcamento: OrcamentoRecord,
+  orcamento: OrcamentoPayload,
   itemIndex: number,
   quantidades: number[],
   catalog: CatalogoCalculo,

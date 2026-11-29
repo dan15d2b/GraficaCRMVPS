@@ -1507,6 +1507,11 @@ export const AUDIT_ACTIONS = [
   "mg.rkw_reprocessed",
   "mg.config_financeira_updated",
   "mg.onboarding_completed",
+  // Orçamentos Técnicos, Propostas e Contatos da Gráfica (Fase 4)
+  "mg.orcamento_saved",
+  "mg.orcamento_inactivated",
+  "mg.orcamento_proposta_generated",
+  "mg.orcamento_contact_created",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */

@@ -173,10 +173,10 @@ export const OrcamentoItemDraftSchema = z.object({
 export type OrcamentoItemDraft = z.infer<typeof OrcamentoItemDraftSchema>;
 
 export const ClienteSnapshotSchema = z.object({
-  clienteId: z.string().trim().max(120).nullable().default(null),
+  clienteId: z.string().trim().max(120).nullable().optional().default(null),
   tipoPessoa: z.enum(["PF", "PJ"]).default("PJ"),
   grupoCliente: z.enum(["empresa", "governo", "cliente_final"]).default("empresa"),
-  nomeRazao: z.string().trim().min(2, "Nome / Razão Social do cliente é obrigatório").max(180),
+  nomeRazao: z.string().trim().min(2, "Nome do cliente é obrigatório (mín. 2 caracteres)").max(180),
   nomeFantasia: z.string().trim().max(180).nullable().optional().default(null),
   cpfCnpj: z
     .string()
@@ -184,6 +184,7 @@ export const ClienteSnapshotSchema = z.object({
     .max(30)
     .nullable()
     .optional()
+    .default(null)
     .transform((v) => (v && onlyDigits(v).length > 0 ? formatCpfCnpj(v) : null)),
   inscricaoEstadual: z.string().trim().max(60).nullable().optional().default(null),
   inscricaoMunicipal: z.string().trim().max(60).nullable().optional().default(null),
@@ -193,22 +194,40 @@ export const ClienteSnapshotSchema = z.object({
     .max(40)
     .nullable()
     .optional()
+    .default(null)
     .transform((v) => (v && onlyDigits(v).length > 0 ? formatTelefoneBR(v) : null)),
   solicitanteNome: z.string().trim().max(160).nullable().optional().default(null),
   telefoneSolicitante: z
     .string()
     .trim()
-    .min(8, "WhatsApp/Telefone do solicitante é obrigatório")
     .max(40)
-    .transform((v) => formatTelefoneBR(v)),
+    .nullable()
+    .optional()
+    .default("")
+    .transform((v) => {
+      if (!v) return "";
+      return onlyDigits(v).length >= 8 ? formatTelefoneBR(v) : v.trim();
+    }),
+  email: z
+    .string()
+    .trim()
+    .max(180)
+    .nullable()
+    .optional()
+    .default(null)
+    .transform((v) => (v && v.length > 0 ? v : null)),
   enderecoCompleto: z.string().trim().max(400).nullable().optional().default(null),
 });
 export type ClienteSnapshot = z.infer<typeof ClienteSnapshotSchema>;
 
 export const OrcamentoPayloadSchema = z.object({
+  contactId: z.string().uuid().nullable().optional().default(null),
+  leadId: z.string().uuid().nullable().optional().default(null),
+  conversationId: z.string().uuid().nullable().optional().default(null),
+  proposalId: z.string().uuid().nullable().optional().default(null),
   status: OrcamentoStatusEnum.default("rascunho"),
   validadeDias: z.number().int().min(1).max(365).default(30),
-  vendedorNome: z.string().trim().min(2).max(120).default("Daniel Brito"),
+  vendedorNome: z.string().trim().min(2).max(120).default("Atendimento Comercial"),
   cliente: ClienteSnapshotSchema,
   formaPagamento: FormaPagamentoOrcamentoEnum.default("Pix"),
   condicaoPagamento: CondicaoPagamentoEnum.optional().default("a_vista"),
@@ -243,3 +262,84 @@ export const OrcamentoPayloadSchema = z.object({
   incrementRevisao: z.boolean().optional().default(false),
 });
 export type OrcamentoPayload = z.infer<typeof OrcamentoPayloadSchema>;
+
+/**
+ * Schema flexível para entrada da API de criação/edição de orçamento.
+ * Suporta tanto o formato completo `{ cliente: { nomeRazao, ... }, itens }`
+ * quanto cliente avulso digitável direto `{ cliente_nome, contact_id, cliente_telefone, cliente_documento, cliente_email, itens }`.
+ */
+export const OrcamentoCreateInputSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  const existingCliente =
+    obj.cliente && typeof obj.cliente === "object" && !Array.isArray(obj.cliente)
+      ? (obj.cliente as Record<string, unknown>)
+      : {};
+
+  const hasClienteNomeFlat = "cliente_nome" in obj;
+  const hasAnyFlatCliente =
+    hasClienteNomeFlat ||
+    "cliente_telefone" in obj ||
+    "cliente_documento" in obj ||
+    "cliente_email" in obj ||
+    "contact_id" in obj;
+
+  const clienteId =
+    obj.contactId !== undefined
+      ? obj.contactId
+      : obj.contact_id !== undefined
+        ? obj.contact_id
+        : (existingCliente.clienteId ?? null);
+
+  const clienteMerged =
+    hasAnyFlatCliente || !obj.cliente
+      ? {
+          ...existingCliente,
+          clienteId,
+          ...(hasClienteNomeFlat ? { nomeRazao: obj.cliente_nome } : {}),
+          ...("cliente_telefone" in obj ? { telefoneSolicitante: obj.cliente_telefone ?? "" } : {}),
+          ...("cliente_documento" in obj ? { cpfCnpj: obj.cliente_documento ?? null } : {}),
+          ...("cliente_email" in obj ? { email: obj.cliente_email ?? null } : {}),
+        }
+      : existingCliente;
+
+  const contactIdVal =
+    obj.contactId !== undefined
+      ? obj.contactId
+      : obj.contact_id !== undefined
+        ? obj.contact_id
+        : typeof existingCliente.clienteId === "string" && existingCliente.clienteId.trim().length > 0
+          ? existingCliente.clienteId
+          : null;
+
+  return {
+    ...obj,
+    contactId: contactIdVal,
+    leadId: obj.leadId !== undefined ? obj.leadId : (obj.lead_id ?? null),
+    conversationId:
+      obj.conversationId !== undefined ? obj.conversationId : (obj.conversation_id ?? null),
+    proposalId: obj.proposalId !== undefined ? obj.proposalId : (obj.proposal_id ?? null),
+    validadeDias: obj.validadeDias ?? obj.validade_dias ?? 30,
+    vendedorNome: obj.vendedorNome ?? obj.vendedor_nome ?? "Atendimento Comercial",
+    formaPagamento: obj.formaPagamento ?? obj.forma_pagamento ?? "Pix",
+    condicaoPagamento: obj.condicaoPagamento ?? obj.condicao_pagamento ?? "a_vista",
+    parcelasCredito: obj.parcelasCredito ?? obj.parcelas_credito ?? 1,
+    condicaoPagamentoTexto:
+      obj.condicaoPagamentoTexto ?? obj.condicao_pagamento_texto ?? "PIX — À Vista",
+    margemOverridePct:
+      obj.margemOverridePct !== undefined ? obj.margemOverridePct : (obj.margem_override_pct ?? null),
+    impostosOverridePct:
+      obj.impostosOverridePct !== undefined
+        ? obj.impostosOverridePct
+        : (obj.impostos_override_pct ?? null),
+    totalManualOverride:
+      obj.totalManualOverride !== undefined
+        ? obj.totalManualOverride
+        : (obj.total_manual_override ?? null),
+    observacoesComerciais:
+      obj.observacoesComerciais ?? obj.observacoes_comerciais ?? "",
+    instrucoesTecnicasInternas:
+      obj.instrucoesTecnicasInternas ?? obj.instrucoes_tecnicas_internas ?? "",
+    cliente: clienteMerged,
+  };
+}, OrcamentoPayloadSchema);

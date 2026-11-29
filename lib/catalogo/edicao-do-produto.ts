@@ -1,4 +1,8 @@
-import { precoParaCentavos, type Produto } from "@/lib/schemas/produtos";
+import {
+  precoParaCentavos,
+  type ConfigTecnicaGrafica,
+  type Produto,
+} from "@/lib/schemas/produtos";
 
 /**
  * EDITAR O PRODUTO PELA TELA — o texto de quem digita vira o corpo do PATCH.
@@ -38,6 +42,16 @@ export interface RascunhoDaEdicao {
   custo: string;
   quantidade: string;
   controla_estoque: boolean;
+  // Aba "Configuração técnica" (MetrikGraf)
+  margem_padrao_pct: string;
+  impostos_padrao_pct: string;
+  largura_padrao_cm: string;
+  altura_padrao_cm: string;
+  sangria_padrao_mm: string;
+  trava_fibra: boolean;
+  substrato_padrao_codigo: string;
+  maquina_padrao_codigo: string;
+  acabamentos_padrao_codigos: string[];
 }
 
 /** Origens que ESTE CRM escreve. Todo o resto veio de fora. */
@@ -47,10 +61,10 @@ const ORIGENS_DO_CRM = new Set(["manual", "planilha"]);
  * `true` quando a linha é de uma fonte externa e editar aqui não vale.
  *
  * Origem vazia NÃO conta: linha antiga sem `origem` não indica fonte nenhuma,
- * e trancar a edição de catálogo legado por causa de um campo em branco seria
- * pior que deixar editar. Já um valor desconhecido CONTA — vocabulário aberto
- * significa que alguém escreveu aquilo de propósito, e o conservador aqui é
- * não prometer edição que a sincronização apaga.
+ * e trancar a edição de catálogo legado por campo em branco seria pior que
+ * deixar editar. Já um valor desconhecido CONTA — vocabulário aberto significa
+ * que alguém escreveu aquilo de propósito, e o conservador aqui é não prometer
+ * edição que a sincronização apaga.
  */
 export function sincronizadoDeOrigem(origem: string): boolean {
   const valor = origem.trim().toLowerCase();
@@ -68,8 +82,81 @@ export function centavosParaTexto(centavos: number | null): string {
   return `${inteiro},${decimal}`;
 }
 
+function numeroParaTextoOpcional(val: unknown): string {
+  if (typeof val !== "number" || !Number.isFinite(val)) return "";
+  return String(val).replace(".", ",");
+}
+
+function parseNumeroOpcional(raw: string | undefined): { empty: true } | { empty: false; value: number | null } {
+  const trimmed = (raw ?? "").trim();
+  if (trimmed === "") return { empty: true };
+  const normalized = trimmed.includes(",") ? trimmed.replace(/\./g, "").replace(",", ".") : trimmed;
+  const num = Number(normalized);
+  if (!Number.isFinite(num)) return { empty: false, value: null };
+  return { empty: false, value: num };
+}
+
+function extrairCamposTecnicos(cfg?: ConfigTecnicaGrafica | null) {
+  const planos = Array.isArray(cfg?.planos_padrao_json) ? cfg.planos_padrao_json : [];
+  const plano0 =
+    planos[0] && typeof planos[0] === "object" ? (planos[0] as Record<string, unknown>) : null;
+
+  const larguraCm =
+    typeof cfg?.largura_padrao_cm === "number"
+      ? cfg.largura_padrao_cm
+      : typeof plano0?.largura_mm === "number" && plano0.largura_mm > 0
+        ? Math.round((plano0.largura_mm / 10) * 100) / 100
+        : null;
+  const alturaCm =
+    typeof cfg?.altura_padrao_cm === "number"
+      ? cfg.altura_padrao_cm
+      : typeof plano0?.altura_mm === "number" && plano0.altura_mm > 0
+        ? Math.round((plano0.altura_mm / 10) * 100) / 100
+        : null;
+
+  const substratoCodigo =
+    typeof cfg?.substrato_padrao_codigo === "string" && cfg.substrato_padrao_codigo.trim()
+      ? cfg.substrato_padrao_codigo.trim()
+      : typeof plano0?.substrato_codigo === "string" && plano0.substrato_codigo.trim()
+        ? plano0.substrato_codigo.trim()
+        : "";
+
+  const maquinaCodigo =
+    typeof cfg?.maquina_padrao_codigo === "string" && cfg.maquina_padrao_codigo.trim()
+      ? cfg.maquina_padrao_codigo.trim()
+      : typeof plano0?.maquina_codigo === "string" && plano0.maquina_codigo.trim()
+        ? plano0.maquina_codigo.trim()
+        : "";
+
+  const acabCodigosDirect = Array.isArray(cfg?.acabamentos_padrao_codigos)
+    ? cfg.acabamentos_padrao_codigos.map(String).filter(Boolean)
+    : [];
+  const acabComuns = Array.isArray(cfg?.acabamentos_comuns_json)
+    ? cfg.acabamentos_comuns_json
+        .map((a) =>
+          a && typeof a === "object"
+            ? String((a as Record<string, unknown>).acabamento_codigo ?? "")
+            : "",
+        )
+        .filter(Boolean)
+    : [];
+
+  return {
+    margem_padrao_pct: numeroParaTextoOpcional(cfg?.margem_padrao_pct),
+    impostos_padrao_pct: numeroParaTextoOpcional(cfg?.impostos_padrao_pct),
+    largura_padrao_cm: numeroParaTextoOpcional(larguraCm),
+    altura_padrao_cm: numeroParaTextoOpcional(alturaCm),
+    sangria_padrao_mm: numeroParaTextoOpcional(cfg?.sangria_padrao_mm),
+    trava_fibra: Boolean(cfg?.trava_fibra),
+    substrato_padrao_codigo: substratoCodigo,
+    maquina_padrao_codigo: maquinaCodigo,
+    acabamentos_padrao_codigos: acabCodigosDirect.length > 0 ? acabCodigosDirect : acabComuns,
+  };
+}
+
 /** O formulário já preenchido com a linha que está na tela. */
 export function rascunhoDaEdicao(produto: Produto): RascunhoDaEdicao {
+  const tech = extrairCamposTecnicos(produto.config_tecnica_grafica);
   return {
     codigo: produto.codigo,
     nome: produto.nome,
@@ -80,6 +167,7 @@ export function rascunhoDaEdicao(produto: Produto): RascunhoDaEdicao {
     custo: centavosParaTexto(produto.custo_cents),
     quantidade: String(produto.quantidade),
     controla_estoque: produto.controla_estoque,
+    ...tech,
   };
 }
 
@@ -91,6 +179,23 @@ export interface ResultadoDaEdicao {
 }
 
 type Tradutor = (texto: string) => string;
+
+function assinaturaTecnicaDoRascunho(r: Partial<RascunhoDaEdicao>): string {
+  const acab = Array.isArray(r.acabamentos_padrao_codigos)
+    ? [...r.acabamentos_padrao_codigos].map((c) => c.trim()).filter(Boolean).sort()
+    : [];
+  return JSON.stringify({
+    margem: (r.margem_padrao_pct ?? "").trim(),
+    impostos: (r.impostos_padrao_pct ?? "").trim(),
+    largura: (r.largura_padrao_cm ?? "").trim(),
+    altura: (r.altura_padrao_cm ?? "").trim(),
+    sangria: (r.sangria_padrao_mm ?? "").trim(),
+    trava: Boolean(r.trava_fibra),
+    sub: (r.substrato_padrao_codigo ?? "").trim(),
+    maq: (r.maquina_padrao_codigo ?? "").trim(),
+    acab,
+  });
+}
 
 /**
  * O diff do formulário contra a linha. Só campos DIFERENTES entram — é o que
@@ -132,6 +237,71 @@ export function corpoDaEdicao(
     corpo.controla_estoque = rascunho.controla_estoque;
   }
   if (quantidade !== produto.quantidade) corpo.quantidade = quantidade;
+
+  const inicial = rascunhoDaEdicao(produto);
+  if (assinaturaTecnicaDoRascunho(rascunho) !== assinaturaTecnicaDoRascunho(inicial)) {
+    const margemParsed = parseNumeroOpcional(rascunho.margem_padrao_pct);
+    if (!margemParsed.empty && (margemParsed.value === null || margemParsed.value < 0 || margemParsed.value > 95)) {
+      return { corpo: {}, erro: t("Margem padrão (%) inválida (use 0 a 95).") };
+    }
+    const impostosParsed = parseNumeroOpcional(rascunho.impostos_padrao_pct);
+    if (!impostosParsed.empty && (impostosParsed.value === null || impostosParsed.value < 0 || impostosParsed.value > 95)) {
+      return { corpo: {}, erro: t("Impostos padrão (%) inválidos (use 0 a 95).") };
+    }
+    const mVal = margemParsed.empty ? 0 : (margemParsed.value ?? 0);
+    const iVal = impostosParsed.empty ? 0 : (impostosParsed.value ?? 0);
+    if (mVal + iVal >= 95) {
+      return { corpo: {}, erro: t("A soma de margem e impostos padrão deve ser menor que 95%.") };
+    }
+
+    const larguraParsed = parseNumeroOpcional(rascunho.largura_padrao_cm);
+    if (!larguraParsed.empty && (larguraParsed.value === null || larguraParsed.value <= 0 || larguraParsed.value > 5000)) {
+      return { corpo: {}, erro: t("Largura padrão (cm) deve ser maior que zero.") };
+    }
+    const alturaParsed = parseNumeroOpcional(rascunho.altura_padrao_cm);
+    if (!alturaParsed.empty && (alturaParsed.value === null || alturaParsed.value <= 0 || alturaParsed.value > 5000)) {
+      return { corpo: {}, erro: t("Altura padrão (cm) deve ser maior que zero.") };
+    }
+    const sangriaParsed = parseNumeroOpcional(rascunho.sangria_padrao_mm);
+    if (!sangriaParsed.empty && (sangriaParsed.value === null || sangriaParsed.value < 0 || sangriaParsed.value > 150)) {
+      return { corpo: {}, erro: t("Sangria padrão (mm) deve estar entre 0 e 150.") };
+    }
+
+    const substratoCodigo = (rascunho.substrato_padrao_codigo ?? "").trim() || null;
+    const maquinaCodigo = (rascunho.maquina_padrao_codigo ?? "").trim() || null;
+    const acabCodigos = [...new Set((rascunho.acabamentos_padrao_codigos ?? []).map((s) => s.trim()).filter(Boolean))];
+
+    const prevCfg = produto.config_tecnica_grafica ?? {};
+    const prevPlanos = Array.isArray(prevCfg.planos_padrao_json) ? [...prevCfg.planos_padrao_json] : [];
+
+    const wMm = larguraParsed.empty ? null : Math.round((larguraParsed.value ?? 0) * 100) / 10;
+    const hMm = alturaParsed.empty ? null : Math.round((alturaParsed.value ?? 0) * 100) / 10;
+
+    if (prevPlanos.length > 0 && prevPlanos[0] && typeof prevPlanos[0] === "object") {
+      const p0 = { ...(prevPlanos[0] as Record<string, unknown>) };
+      if (wMm !== null) p0.largura_mm = wMm;
+      if (hMm !== null) p0.altura_mm = hMm;
+      p0.substrato_codigo = substratoCodigo;
+      p0.maquina_codigo = maquinaCodigo;
+      prevPlanos[0] = p0;
+    }
+
+    const nextConfig: ConfigTecnicaGrafica = {
+      ...prevCfg,
+      margem_padrao_pct: margemParsed.empty ? null : margemParsed.value,
+      impostos_padrao_pct: impostosParsed.empty ? null : impostosParsed.value,
+      largura_padrao_cm: larguraParsed.empty ? null : larguraParsed.value,
+      altura_padrao_cm: alturaParsed.empty ? null : alturaParsed.value,
+      sangria_padrao_mm: sangriaParsed.empty ? null : sangriaParsed.value,
+      trava_fibra: Boolean(rascunho.trava_fibra),
+      substrato_padrao_codigo: substratoCodigo,
+      maquina_padrao_codigo: maquinaCodigo,
+      acabamentos_padrao_codigos: acabCodigos,
+      ...(prevPlanos.length > 0 ? { planos_padrao_json: prevPlanos } : {}),
+    };
+
+    corpo.config_tecnica_grafica = nextConfig;
+  }
 
   return { corpo };
 }

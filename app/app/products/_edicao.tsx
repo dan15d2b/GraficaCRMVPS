@@ -18,13 +18,26 @@ import type { Produto } from "@/lib/schemas/produtos";
 
 import { CatalogProductAiPresentation } from "./_apresentacao-ia";
 
+interface CadastroOpcaoItem {
+  id: string;
+  nome: string;
+  preset_origem_codigo?: string | null;
+  categoria?: string;
+}
+
+interface CadastrosTecnicosLite {
+  maquinas: CadastroOpcaoItem[];
+  substratos: CadastroOpcaoItem[];
+  acabamentos: CadastroOpcaoItem[];
+}
+
 /**
  * O FORMULÁRIO DE EDIÇÃO — o que a tela nunca teve.
  *
  * A tela só deixava criar, importar, desativar e mexer nas fotos; para
  * consertar um preço ou uma descrição era preciso reimportar a planilha, e a
  * planilha de propósito não grava nem `descricao` nem `ativo`. O `PATCH`
- * `/api/v1/products/:id` já aceitava mudança parcial desde o começo — faltava
+ * `/api/v1/products/:id` já aceita mudança parcial desde o começo — faltava
  * quem o chamasse.
  *
  * As duas decisões têm régua própria, em `lib/catalogo/edicao-do-produto.ts`
@@ -46,11 +59,32 @@ export function EdicaoDoProduto({
 }) {
   const t = useT();
   const router = useRouter();
+  const [aba, setAba] = React.useState<"geral" | "tecnica">("geral");
   const [rascunho, setRascunho] = React.useState<RascunhoDaEdicao>(() => rascunhoDaEdicao(produto));
   const [salvando, setSalvando] = React.useState(false);
+  const [cadastros, setCadastros] = React.useState<CadastrosTecnicosLite | null>(null);
+  const [carregandoCadastros, setCarregandoCadastros] = React.useState(false);
 
   const somenteLeitura = sincronizadoDeOrigem(produto.origem);
   const desabilitado = somenteLeitura || salvando;
+
+  async function abrirAbaTecnica() {
+    setAba("tecnica");
+    if (cadastros !== null || carregandoCadastros) return;
+    setCarregandoCadastros(true);
+    try {
+      const res = await apiClient.get<CadastrosTecnicosLite>("/api/v1/mg/cadastros");
+      setCadastros({
+        maquinas: Array.isArray(res?.maquinas) ? res.maquinas : [],
+        substratos: Array.isArray(res?.substratos) ? res.substratos : [],
+        acabamentos: Array.isArray(res?.acabamentos) ? res.acabamentos : [],
+      });
+    } catch {
+      setCadastros({ maquinas: [], substratos: [], acabamentos: [] });
+    } finally {
+      setCarregandoCadastros(false);
+    }
+  }
 
   async function salvar() {
     const { corpo, erro } = corpoDaEdicao(rascunho, produto, t);
@@ -75,6 +109,19 @@ export function EdicaoDoProduto({
     }
   }
 
+  function toggleAcabamento(codigo: string) {
+    setRascunho((prev) => {
+      const atual = prev.acabamentos_padrao_codigos ?? [];
+      const existe = atual.includes(codigo);
+      return {
+        ...prev,
+        acabamentos_padrao_codigos: existe
+          ? atual.filter((c) => c !== codigo)
+          : [...atual, codigo],
+      };
+    });
+  }
+
   return (
     <div className="border-t bg-muted/30 p-3" data-testid={`edicao-${produto.codigo}`}>
       {somenteLeitura ? (
@@ -87,106 +134,322 @@ export function EdicaoDoProduto({
         </p>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm">
-          {t("Código")}
-          <input
-            value={rascunho.codigo}
-            onChange={(e) => setRascunho({ ...rascunho, codigo: e.target.value })}
-            className="mt-1 h-9 w-full rounded-md border px-3"
-            disabled={desabilitado}
-            data-testid="edicao-codigo"
-          />
-        </label>
-        <label className="text-sm">
-          {t("Nome")}
-          <input
-            value={rascunho.nome}
-            onChange={(e) => setRascunho({ ...rascunho, nome: e.target.value })}
-            className="mt-1 h-9 w-full rounded-md border px-3"
-            disabled={desabilitado}
-            data-testid="edicao-nome"
-          />
-        </label>
-        <label className="text-sm sm:col-span-2">
-          {t("Descrição")}
-          <textarea
-            value={rascunho.descricao}
-            onChange={(e) => setRascunho({ ...rascunho, descricao: e.target.value })}
-            rows={3}
-            className="mt-1 w-full rounded-md border px-3 py-2 text-sm"
-            disabled={desabilitado}
-            data-testid="edicao-descricao"
-          />
-        </label>
-        <label className="text-sm">
-          {t("Marca")}
-          <input
-            value={rascunho.marca}
-            onChange={(e) => setRascunho({ ...rascunho, marca: e.target.value })}
-            className="mt-1 h-9 w-full rounded-md border px-3"
-            disabled={desabilitado}
-            data-testid="edicao-marca"
-          />
-        </label>
-        <label className="text-sm">
-          {t("Categoria")}
-          <input
-            value={rascunho.categoria}
-            onChange={(e) => setRascunho({ ...rascunho, categoria: e.target.value })}
-            className="mt-1 h-9 w-full rounded-md border px-3"
-            disabled={desabilitado}
-            data-testid="edicao-categoria"
-          />
-        </label>
-        <label className="text-sm">
-          {t("Preço de venda")}
-          <input
-            value={rascunho.preco}
-            onChange={(e) => setRascunho({ ...rascunho, preco: e.target.value })}
-            placeholder="5.499,00"
-            className="mt-1 h-9 w-full rounded-md border px-3"
-            disabled={desabilitado}
-            data-testid="edicao-preco"
-          />
-        </label>
-        <label className="text-sm">
-          {t("Custo")} <span className="text-muted-foreground">{t("(opcional)")}</span>
-          <input
-            value={rascunho.custo}
-            onChange={(e) => setRascunho({ ...rascunho, custo: e.target.value })}
-            placeholder="4.100,00"
-            className="mt-1 h-9 w-full rounded-md border px-3"
-            disabled={desabilitado}
-            data-testid="edicao-custo"
-          />
-        </label>
+      <div className="mb-3 flex flex-wrap gap-1 border-b pb-2" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={aba === "geral"}
+          onClick={() => setAba("geral")}
+          data-testid="aba-catalogo-geral"
+          className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+            aba === "geral"
+              ? "bg-primary text-primary-foreground"
+              : "bg-background text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {t("Dados do Catálogo")}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={aba === "tecnica"}
+          onClick={() => void abrirAbaTecnica()}
+          data-testid="aba-catalogo-tecnica"
+          className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+            aba === "tecnica"
+              ? "bg-primary text-primary-foreground"
+              : "bg-background text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {t("Configuração técnica")}
+        </button>
       </div>
 
-      <label className="mt-3 flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={rascunho.controla_estoque}
-          onChange={(e) => setRascunho({ ...rascunho, controla_estoque: e.target.checked })}
-          disabled={desabilitado}
-          data-testid="edicao-controla-estoque"
-        />
-        {t("Controlar estoque deste produto")}
-      </label>
-      {rascunho.controla_estoque ? (
-        <label className="mt-2 block text-sm">
-          {t("Quantidade")}
-          <input
-            value={rascunho.quantidade}
-            onChange={(e) => setRascunho({ ...rascunho, quantidade: e.target.value })}
-            className="mt-1 h-9 w-32 rounded-md border px-3"
-            disabled={desabilitado}
-            data-testid="edicao-quantidade"
-          />
-        </label>
-      ) : null}
+      {aba === "geral" ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-sm">
+              {t("Código")}
+              <input
+                value={rascunho.codigo}
+                onChange={(e) => setRascunho({ ...rascunho, codigo: e.target.value })}
+                className="mt-1 h-9 w-full rounded-md border px-3"
+                disabled={desabilitado}
+                data-testid="edicao-codigo"
+              />
+            </label>
+            <label className="text-sm">
+              {t("Nome")}
+              <input
+                value={rascunho.nome}
+                onChange={(e) => setRascunho({ ...rascunho, nome: e.target.value })}
+                className="mt-1 h-9 w-full rounded-md border px-3"
+                disabled={desabilitado}
+                data-testid="edicao-nome"
+              />
+            </label>
+            <label className="text-sm sm:col-span-2">
+              {t("Descrição")}
+              <textarea
+                value={rascunho.descricao}
+                onChange={(e) => setRascunho({ ...rascunho, descricao: e.target.value })}
+                rows={3}
+                className="mt-1 w-full rounded-md border px-3 py-2 text-sm"
+                disabled={desabilitado}
+                data-testid="edicao-descricao"
+              />
+            </label>
+            <label className="text-sm">
+              {t("Marca")}
+              <input
+                value={rascunho.marca}
+                onChange={(e) => setRascunho({ ...rascunho, marca: e.target.value })}
+                className="mt-1 h-9 w-full rounded-md border px-3"
+                disabled={desabilitado}
+                data-testid="edicao-marca"
+              />
+            </label>
+            <label className="text-sm">
+              {t("Categoria")}
+              <input
+                value={rascunho.categoria}
+                onChange={(e) => setRascunho({ ...rascunho, categoria: e.target.value })}
+                className="mt-1 h-9 w-full rounded-md border px-3"
+                disabled={desabilitado}
+                data-testid="edicao-categoria"
+              />
+            </label>
+            <label className="text-sm">
+              {t("Preço de venda")}
+              <input
+                value={rascunho.preco}
+                onChange={(e) => setRascunho({ ...rascunho, preco: e.target.value })}
+                placeholder="5.499,00"
+                className="mt-1 h-9 w-full rounded-md border px-3"
+                disabled={desabilitado}
+                data-testid="edicao-preco"
+              />
+            </label>
+            <label className="text-sm">
+              {t("Custo")} <span className="text-muted-foreground">{t("(opcional)")}</span>
+              <input
+                value={rascunho.custo}
+                onChange={(e) => setRascunho({ ...rascunho, custo: e.target.value })}
+                placeholder="4.100,00"
+                className="mt-1 h-9 w-full rounded-md border px-3"
+                disabled={desabilitado}
+                data-testid="edicao-custo"
+              />
+            </label>
+          </div>
 
-      {apresentacaoLigada ? <CatalogProductAiPresentation product={produto} photoUrls={urlsDasFotos} /> : null}
+          <label className="mt-3 flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={rascunho.controla_estoque}
+              onChange={(e) => setRascunho({ ...rascunho, controla_estoque: e.target.checked })}
+              disabled={desabilitado}
+              data-testid="edicao-controla-estoque"
+            />
+            {t("Controlar estoque deste produto")}
+          </label>
+          {rascunho.controla_estoque ? (
+            <label className="mt-2 block text-sm">
+              {t("Quantidade")}
+              <input
+                value={rascunho.quantidade}
+                onChange={(e) => setRascunho({ ...rascunho, quantidade: e.target.value })}
+                className="mt-1 h-9 w-32 rounded-md border px-3"
+                disabled={desabilitado}
+                data-testid="edicao-quantidade"
+              />
+            </label>
+          ) : null}
+
+          {apresentacaoLigada ? (
+            <CatalogProductAiPresentation product={produto} photoUrls={urlsDasFotos} />
+          ) : null}
+        </>
+      ) : (
+        <div className="space-y-3" data-testid="painel-config-tecnica">
+          <p className="text-xs text-muted-foreground">
+            {t("Parâmetros técnicos padrão usados automaticamente ao incluir este produto em Orçamentos Técnicos.")}
+          </p>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-sm">
+              {t("Largura padrão (cm)")}
+              <input
+                value={rascunho.largura_padrao_cm}
+                onChange={(e) => setRascunho({ ...rascunho, largura_padrao_cm: e.target.value })}
+                placeholder="21"
+                className="mt-1 h-9 w-full rounded-md border bg-background px-3"
+                disabled={desabilitado}
+                data-testid="edicao-largura-padrao"
+              />
+            </label>
+            <label className="text-sm">
+              {t("Altura padrão (cm)")}
+              <input
+                value={rascunho.altura_padrao_cm}
+                onChange={(e) => setRascunho({ ...rascunho, altura_padrao_cm: e.target.value })}
+                placeholder="29,7"
+                className="mt-1 h-9 w-full rounded-md border bg-background px-3"
+                disabled={desabilitado}
+                data-testid="edicao-altura-padrao"
+              />
+            </label>
+            <label className="text-sm">
+              {t("Sangria padrão (mm)")}
+              <input
+                value={rascunho.sangria_padrao_mm}
+                onChange={(e) => setRascunho({ ...rascunho, sangria_padrao_mm: e.target.value })}
+                placeholder="3"
+                className="mt-1 h-9 w-full rounded-md border bg-background px-3"
+                disabled={desabilitado}
+                data-testid="edicao-sangria-padrao"
+              />
+            </label>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-sm">
+              {t("Margem padrão (%)")}
+              <input
+                value={rascunho.margem_padrao_pct}
+                onChange={(e) => setRascunho({ ...rascunho, margem_padrao_pct: e.target.value })}
+                placeholder="35"
+                className="mt-1 h-9 w-full rounded-md border bg-background px-3"
+                disabled={desabilitado}
+                data-testid="edicao-margem-padrao"
+              />
+            </label>
+            <label className="text-sm">
+              {t("Impostos padrão (%)")} <span className="text-muted-foreground">{t("(opcional)")}</span>
+              <input
+                value={rascunho.impostos_padrao_pct}
+                onChange={(e) => setRascunho({ ...rascunho, impostos_padrao_pct: e.target.value })}
+                placeholder="14,7"
+                className="mt-1 h-9 w-full rounded-md border bg-background px-3"
+                disabled={desabilitado}
+                data-testid="edicao-impostos-padrao"
+              />
+            </label>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-sm">
+              {t("Substrato padrão")}
+              <select
+                value={rascunho.substrato_padrao_codigo}
+                onChange={(e) =>
+                  setRascunho({ ...rascunho, substrato_padrao_codigo: e.target.value })
+                }
+                className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm"
+                disabled={desabilitado || carregandoCadastros}
+                data-testid="edicao-substrato-padrao"
+              >
+                <option value="">{t("Nenhum (escolher no orçamento)")}</option>
+                {(cadastros?.substratos ?? []).map((s) => {
+                  const code = s.preset_origem_codigo || s.id;
+                  return (
+                    <option key={s.id} value={code}>
+                      {s.nome}
+                    </option>
+                  );
+                })}
+                {rascunho.substrato_padrao_codigo &&
+                !(cadastros?.substratos ?? []).some(
+                  (s) => (s.preset_origem_codigo || s.id) === rascunho.substrato_padrao_codigo,
+                ) ? (
+                  <option value={rascunho.substrato_padrao_codigo}>
+                    {rascunho.substrato_padrao_codigo}
+                  </option>
+                ) : null}
+              </select>
+            </label>
+
+            <label className="text-sm">
+              {t("Máquina padrão")}
+              <select
+                value={rascunho.maquina_padrao_codigo}
+                onChange={(e) =>
+                  setRascunho({ ...rascunho, maquina_padrao_codigo: e.target.value })
+                }
+                className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm"
+                disabled={desabilitado || carregandoCadastros}
+                data-testid="edicao-maquina-padrao"
+              >
+                <option value="">{t("Nenhuma (escolher no orçamento)")}</option>
+                {(cadastros?.maquinas ?? []).map((m) => {
+                  const code = m.preset_origem_codigo || m.id;
+                  return (
+                    <option key={m.id} value={code}>
+                      {m.nome}
+                    </option>
+                  );
+                })}
+                {rascunho.maquina_padrao_codigo &&
+                !(cadastros?.maquinas ?? []).some(
+                  (m) => (m.preset_origem_codigo || m.id) === rascunho.maquina_padrao_codigo,
+                ) ? (
+                  <option value={rascunho.maquina_padrao_codigo}>
+                    {rascunho.maquina_padrao_codigo}
+                  </option>
+                ) : null}
+              </select>
+            </label>
+          </div>
+
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={rascunho.trava_fibra}
+              onChange={(e) => setRascunho({ ...rascunho, trava_fibra: e.target.checked })}
+              disabled={desabilitado}
+              data-testid="edicao-trava-fibra"
+            />
+            {t("Travar sentido da fibra na imposição")}
+          </label>
+
+          <div>
+            <p className="mb-1.5 text-sm">{t("Acabamentos padrão")}</p>
+            {carregandoCadastros ? (
+              <p className="text-xs text-muted-foreground">{t("Carregando acabamentos...")}</p>
+            ) : (cadastros?.acabamentos ?? []).length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {t("Nenhum acabamento técnico cadastrado ainda.")}
+              </p>
+            ) : (
+              <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto rounded-md border bg-background p-2">
+                {(cadastros?.acabamentos ?? []).map((ac) => {
+                  const code = ac.preset_origem_codigo || ac.id;
+                  const checked = rascunho.acabamentos_padrao_codigos.includes(code);
+                  return (
+                    <label
+                      key={ac.id}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded border px-2 py-1 text-xs ${
+                        checked
+                          ? "border-primary bg-primary/10 font-medium text-primary"
+                          : "border-border text-muted-foreground"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={desabilitado}
+                        onChange={() => toggleAcabamento(code)}
+                        className="h-3.5 w-3.5"
+                      />
+                      <span>{ac.nome}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="mt-4 flex items-center gap-2">
         {somenteLeitura ? null : (
