@@ -7,6 +7,7 @@ import { requireRole } from "@/lib/auth/require-role";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 import { handleMgRepoError } from "@/lib/metrikgraf/apiHelpers";
 import { gerarOuAtualizarPropostaDoOrcamento } from "@/lib/metrikgraf/orcamentos/propostaBridge";
+import { sePropostasDesligadas } from "@/lib/propostas/porta";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +23,9 @@ export async function POST(_req: NextRequest, ctx: RouteCtx): Promise<Response> 
   const requestId = randomUUID();
   const authz = await requireRole("agent", { requestId, resource: "mg_orcamentos" });
   if (!authz.ok) return authz.response;
+
+  const desligada = await sePropostasDesligadas(authz.org.orgId, requestId);
+  if (desligada) return desligada;
 
   const parsedParams = paramsSchema.safeParse(await ctx.params);
   if (!parsedParams.success) {

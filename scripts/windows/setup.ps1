@@ -226,7 +226,7 @@ function Invoke-DatabaseBootstrap {
         Write-Step "Tabela public.organizations ja existe; pulando supabase/baseline.sql."
     }
 
-    $mgMigrations = Get-ChildItem -Path (Join-Path $repoRoot "supabase\migrations") -Filter "20261129000*_926*.sql" -File | Sort-Object Name
+    $mgMigrations = @(Get-ChildItem -Path (Join-Path $repoRoot "supabase\migrations") -Filter "20261129000*_926*.sql" -File | Sort-Object Name)
     if ($mgMigrations.Count -eq 0) {
         Fail-Setup "Nenhuma migration da Grafica (20261129000*_926*.sql) encontrada em supabase/migrations."
     }

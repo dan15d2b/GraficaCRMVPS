@@ -9,16 +9,21 @@ import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
-const RelatoriosQuerySchema = z.object({
-  de: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Data inicial inválida (esperado AAAA-MM-DD).")
-    .optional(),
-  ate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Data final inválida (esperado AAAA-MM-DD).")
-    .optional(),
-});
+const RelatoriosQuerySchema = z
+  .object({
+    de: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Data inicial inválida (esperado AAAA-MM-DD).")
+      .optional(),
+    ate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Data final inválida (esperado AAAA-MM-DD).")
+      .optional(),
+  })
+  .refine((d) => !d.de || !d.ate || d.de <= d.ate, {
+    message: "A data inicial não pode ser posterior à data final.",
+    path: ["de"],
+  });
 
 export async function GET(req: NextRequest): Promise<Response> {
   const requestId = randomUUID();

@@ -262,7 +262,7 @@ function mapContactRowToClienteRecord(c: Record<string, unknown>): ClienteRecord
   } as ClienteRecord;
 }
 
-function mapCatalogProductRowToTemplate(
+export function mapCatalogProductRowToTemplate(
   row: Record<string, unknown>,
   catalog: { machines: MachineRecord[]; substrates: SubstrateRecord[]; finishes: FinishRecord[] },
 ): ProdutoTemplateRecord {
@@ -347,8 +347,9 @@ function mapCatalogProductRowToTemplate(
   const rawAcabComuns = Array.isArray(cfg.acabamentos_comuns_json)
     ? cfg.acabamentos_comuns_json
     : [];
-  const rawAcabCodigos = Array.isArray(cfg.acabamentos_padrao_codigos)
-    ? cfg.acabamentos_padrao_codigos.map(String)
+  const hasExplicitAcabCodigos = Array.isArray(cfg.acabamentos_padrao_codigos);
+  const rawAcabCodigos = hasExplicitAcabCodigos
+    ? (cfg.acabamentos_padrao_codigos as unknown[]).map(String)
     : [];
 
   const finishesByCode = new Map(
@@ -356,7 +357,7 @@ function mapCatalogProductRowToTemplate(
   );
 
   const acabamentos: ProdutoTemplateRecord["acabamentos_comuns_json"] =
-    rawAcabCodigos.length > 0
+    hasExplicitAcabCodigos
       ? rawAcabCodigos.map((cod) => {
           const ref = finishesByCode.get(cod);
           return {
@@ -869,6 +870,12 @@ async function syncOrcamentoChildren(params: {
   }
 }
 
+const DEFAULT_INSTALACAO_VALOR_HORA = 145;
+const DEFAULT_INSTALACAO_VALOR_KM = 2.5;
+const DEFAULT_INSTALACAO_CUSTO_INFRA = 0;
+const DEFAULT_MATRIZ_CUSTO_CONFECCAO = 180;
+const DEFAULT_METALON_CUSTO_BARRA = 54;
+
 export async function hydrateHiddenPricingForRestrictedRole(
   supabase: SupabaseClient,
   organizationId: string,
@@ -880,7 +887,8 @@ export async function hydrateHiddenPricingForRestrictedRole(
 }> {
   let prevRow: Record<string, unknown> | null = null;
   // Papel restrito (`!podeVerCustos`) nunca pode injetar overrides financeiros,
-  // custos RKW, margem % ou total manual pela API; descartamos tudo antes de hidratar do banco.
+  // custos RKW, margem %, total manual ou custos internos de materiais/instalação/matriz pela API;
+  // descartamos tudo antes de hidratar do banco.
   let next: OrcamentoPayload = {
     ...payload,
     margemOverridePct: null,
@@ -896,11 +904,33 @@ export async function hydrateHiddenPricingForRestrictedRole(
         custoHoraRkwOverride: null,
         horasMaquinaOverride: null,
         custoUnitarioSubstratoOverride: null,
+        ...(pl.metalonConfig
+          ? {
+              metalonConfig: {
+                ...pl.metalonConfig,
+                custoPorBarra: DEFAULT_METALON_CUSTO_BARRA,
+              },
+            }
+          : {}),
       })),
       acabamentos: it.acabamentos.map((ac) => ({
         ...ac,
         custoManualOverride: null,
       })),
+      insumosAvulsos: it.insumosAvulsos.map((ins) => ({
+        ...ins,
+        custoUnitario: 0,
+      })),
+      instalacao: {
+        ...it.instalacao,
+        valorHoraEquipe: DEFAULT_INSTALACAO_VALOR_HORA,
+        valorKm: DEFAULT_INSTALACAO_VALOR_KM,
+        custoInfraEstrutura: DEFAULT_INSTALACAO_CUSTO_INFRA,
+      },
+      matriz: {
+        ...it.matriz,
+        custoConfeccao: DEFAULT_MATRIZ_CUSTO_CONFECCAO,
+      },
     })),
   };
 
@@ -957,6 +987,23 @@ export async function hydrateHiddenPricingForRestrictedRole(
               if (typeof aObj.id === "string") prevAcabById.set(aObj.id, aObj);
             }
           }
+          const prevInsumos = Array.isArray(prevIt.insumosAvulsos) ? prevIt.insumosAvulsos : [];
+          const prevInsumoById = new Map<string, Record<string, unknown>>();
+          for (const ins of prevInsumos) {
+            if (ins && typeof ins === "object") {
+              const iObj = ins as Record<string, unknown>;
+              if (typeof iObj.id === "string") prevInsumoById.set(iObj.id, iObj);
+            }
+          }
+          const prevInstalacao =
+            prevIt.instalacao && typeof prevIt.instalacao === "object"
+              ? (prevIt.instalacao as Record<string, unknown>)
+              : null;
+          const prevMatriz =
+            prevIt.matriz && typeof prevIt.matriz === "object"
+              ? (prevIt.matriz as Record<string, unknown>)
+              : null;
+
           return {
             ...it,
             margemTipoPct:
@@ -968,6 +1015,10 @@ export async function hydrateHiddenPricingForRestrictedRole(
             planos: it.planos.map((pl) => {
               const pPrev = prevPlanById.get(pl.id);
               if (!pPrev) return pl;
+              const pPrevMetalon =
+                pPrev.metalonConfig && typeof pPrev.metalonConfig === "object"
+                  ? (pPrev.metalonConfig as Record<string, unknown>)
+                  : null;
               return {
                 ...pl,
                 custoHoraRkwOverride:
@@ -985,6 +1036,17 @@ export async function hydrateHiddenPricingForRestrictedRole(
                   (typeof pPrev.custoUnitarioSubstratoOverride === "number"
                     ? pPrev.custoUnitarioSubstratoOverride
                     : null),
+                ...(pl.metalonConfig
+                  ? {
+                      metalonConfig: {
+                        ...pl.metalonConfig,
+                        custoPorBarra:
+                          pPrevMetalon && typeof pPrevMetalon.custoPorBarra === "number"
+                            ? pPrevMetalon.custoPorBarra
+                            : pl.metalonConfig.custoPorBarra,
+                      },
+                    }
+                  : {}),
               };
             }),
             acabamentos: it.acabamentos.map((ac) => {
@@ -999,6 +1061,38 @@ export async function hydrateHiddenPricingForRestrictedRole(
                     : null),
               };
             }),
+            insumosAvulsos: it.insumosAvulsos.map((ins) => {
+              const iPrev = prevInsumoById.get(ins.id);
+              return {
+                ...ins,
+                custoUnitario:
+                  iPrev && typeof iPrev.custoUnitario === "number"
+                    ? iPrev.custoUnitario
+                    : ins.custoUnitario,
+              };
+            }),
+            instalacao: {
+              ...it.instalacao,
+              valorHoraEquipe:
+                prevInstalacao && typeof prevInstalacao.valorHoraEquipe === "number"
+                  ? prevInstalacao.valorHoraEquipe
+                  : it.instalacao.valorHoraEquipe,
+              valorKm:
+                prevInstalacao && typeof prevInstalacao.valorKm === "number"
+                  ? prevInstalacao.valorKm
+                  : it.instalacao.valorKm,
+              custoInfraEstrutura:
+                prevInstalacao && typeof prevInstalacao.custoInfraEstrutura === "number"
+                  ? prevInstalacao.custoInfraEstrutura
+                  : it.instalacao.custoInfraEstrutura,
+            },
+            matriz: {
+              ...it.matriz,
+              custoConfeccao:
+                prevMatriz && typeof prevMatriz.custoConfeccao === "number"
+                  ? prevMatriz.custoConfeccao
+                  : it.matriz.custoConfeccao,
+            },
           };
         }),
       };
@@ -1077,11 +1171,15 @@ export async function salvarOrcamentoOrg(
   }
   let d = parsed.data;
 
-  const resolvedContactId =
-    d.contactId ?? (d.cliente.clienteId && isUuid(d.cliente.clienteId) ? d.cliente.clienteId : null);
+  const explicitContactId =
+    d.contactId !== undefined
+      ? d.contactId
+      : d.cliente.clienteId && isUuid(d.cliente.clienteId)
+        ? d.cliente.clienteId
+        : undefined;
 
   await Promise.all([
-    assertOrgRecordExists(supabase, "contacts", resolvedContactId, organizationId, "Contato"),
+    assertOrgRecordExists(supabase, "contacts", explicitContactId, organizationId, "Contato"),
     assertOrgRecordExists(supabase, "crm_leads", d.leadId ?? null, organizationId, "Negócio"),
     assertOrgRecordExists(
       supabase,
@@ -1110,12 +1208,12 @@ export async function salvarOrcamentoOrg(
       ),
   ]);
 
-  if (resolvedContactId) {
+  if (explicitContactId) {
     const { data: contactMeta } = await supabase
       .from("contacts")
       .select("is_personal")
       .eq("organization_id", organizationId)
-      .eq("id", resolvedContactId)
+      .eq("id", explicitContactId)
       .maybeSingle();
     if ((contactMeta as { is_personal?: boolean } | null)?.is_personal === true) {
       throw new RepoError("validation_failed", "Contato marcado como pessoal não pode receber orçamento.", 422);
@@ -1134,31 +1232,7 @@ export async function salvarOrcamentoOrg(
     preloadedPrevRow = hydrated.prevRow;
   }
 
-  const [catalog, configFinanceira] = await Promise.all([
-    listarCatalogoCalculoOrg(supabase, organizationId),
-    obterConfigFinanceiraOrg(supabase, organizationId),
-  ]);
-
-  const calc = calcularOrcamentoCompleto(d, catalog, configFinanceira);
-  const clienteSnapshot = {
-    ...d.cliente,
-    clienteId: resolvedContactId,
-  };
-  const payloadToPersist: OrcamentoPayload & { semaforoMargem: SemaforoMargem } = {
-    ...d,
-    contactId: resolvedContactId,
-    cliente: clienteSnapshot,
-    custoTotalCalculado: calc.custoTotal,
-    valorTotalCalculado: calc.valorFinalComTaxas,
-    lucroLiquidoCalculado: calc.lucroLiquidoReal,
-    overridesDetectados: calc.overridesDetectados,
-    semaforoMargem: calc.semaforoMargem,
-  };
-
-  const nowIso = new Date().toISOString();
-  const effectivePhone =
-    d.cliente.telefoneSolicitante || d.cliente.telefoneEmpresa || null;
-
+  let existingPrevRow: Record<string, unknown> | null = null;
   if (targetId && isUuid(targetId)) {
     let prevData: unknown = preloadedPrevRow;
     if (!prevData) {
@@ -1173,7 +1247,68 @@ export async function salvarOrcamentoOrg(
       prevData = fetchedPrev;
     }
     if (!prevData) throw new RepoError("not_found", "Orçamento não encontrado.", 404);
-    const prevRow = prevData as Record<string, unknown>;
+    existingPrevRow = prevData as Record<string, unknown>;
+  }
+
+  const resolvedContactId = existingPrevRow
+    ? explicitContactId !== undefined
+      ? explicitContactId
+      : existingPrevRow.contact_id
+        ? String(existingPrevRow.contact_id)
+        : null
+    : (explicitContactId ?? null);
+  const resolvedLeadId = existingPrevRow
+    ? d.leadId !== undefined
+      ? d.leadId
+      : existingPrevRow.lead_id
+        ? String(existingPrevRow.lead_id)
+        : null
+    : (d.leadId ?? null);
+  const resolvedConversationId = existingPrevRow
+    ? d.conversationId !== undefined
+      ? d.conversationId
+      : existingPrevRow.conversation_id
+        ? String(existingPrevRow.conversation_id)
+        : null
+    : (d.conversationId ?? null);
+  const resolvedProposalId = existingPrevRow
+    ? d.proposalId !== undefined
+      ? d.proposalId
+      : existingPrevRow.proposal_id
+        ? String(existingPrevRow.proposal_id)
+        : null
+    : (d.proposalId ?? null);
+
+  const [catalog, configFinanceira] = await Promise.all([
+    listarCatalogoCalculoOrg(supabase, organizationId),
+    obterConfigFinanceiraOrg(supabase, organizationId),
+  ]);
+
+  const calc = calcularOrcamentoCompleto(d, catalog, configFinanceira);
+  const clienteSnapshot = {
+    ...d.cliente,
+    clienteId: resolvedContactId,
+  };
+  const payloadToPersist: OrcamentoPayload & { semaforoMargem: SemaforoMargem } = {
+    ...d,
+    contactId: resolvedContactId,
+    leadId: resolvedLeadId,
+    conversationId: resolvedConversationId,
+    proposalId: resolvedProposalId,
+    cliente: clienteSnapshot,
+    custoTotalCalculado: calc.custoTotal,
+    valorTotalCalculado: calc.valorFinalComTaxas,
+    lucroLiquidoCalculado: calc.lucroLiquidoReal,
+    overridesDetectados: calc.overridesDetectados,
+    semaforoMargem: calc.semaforoMargem,
+  };
+
+  const nowIso = new Date().toISOString();
+  const effectivePhone =
+    d.cliente.telefoneSolicitante || d.cliente.telefoneEmpresa || null;
+
+  if (existingPrevRow && targetId && isUuid(targetId)) {
+    const prevRow = existingPrevRow;
     const numeroSequencial = Number(prevRow.numero_sequencial ?? 1001);
 
     if (d.incrementRevisao) {
@@ -1197,10 +1332,9 @@ export async function salvarOrcamentoOrg(
           revisao: nextRev,
           codigo_exibicao: codigoExibicao,
           contact_id: resolvedContactId,
-          lead_id: d.leadId ?? (prevRow.lead_id ? String(prevRow.lead_id) : null),
-          conversation_id:
-            d.conversationId ?? (prevRow.conversation_id ? String(prevRow.conversation_id) : null),
-          proposal_id: d.proposalId ?? (prevRow.proposal_id ? String(prevRow.proposal_id) : null),
+          lead_id: resolvedLeadId,
+          conversation_id: resolvedConversationId,
+          proposal_id: resolvedProposalId,
           cliente_nome: d.cliente.nomeRazao,
           cliente_telefone: effectivePhone,
           cliente_documento: d.cliente.cpfCnpj ?? null,
@@ -1250,10 +1384,9 @@ export async function salvarOrcamentoOrg(
       .from("mg_orcamentos")
       .update({
         contact_id: resolvedContactId,
-        lead_id: d.leadId !== undefined ? d.leadId : (prevRow.lead_id ?? null),
-        conversation_id:
-          d.conversationId !== undefined ? d.conversationId : (prevRow.conversation_id ?? null),
-        proposal_id: d.proposalId !== undefined ? d.proposalId : (prevRow.proposal_id ?? null),
+        lead_id: resolvedLeadId,
+        conversation_id: resolvedConversationId,
+        proposal_id: resolvedProposalId,
         cliente_nome: d.cliente.nomeRazao,
         cliente_telefone: effectivePhone,
         cliente_documento: d.cliente.cpfCnpj ?? null,

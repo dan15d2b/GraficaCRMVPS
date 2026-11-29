@@ -20,6 +20,11 @@ import {
 } from "@/lib/metrikgraf/cadastros/repo";
 import { importarLoteZeniteOrg, ZeniteImportBatchSchema } from "@/lib/metrikgraf/importador/repo";
 import {
+  podeVerCustosMargem,
+  resolvePapelVisibilidade,
+  sanitizarOrcamentoPorPapel,
+} from "@/lib/metrikgraf/orcamentos/visibilidade";
+import {
   FinishSchema,
   FormulaSchema,
   MachineSchema,
@@ -86,12 +91,31 @@ export async function GET(req: NextRequest): Promise<Response> {
   const authz = await requireRole("agent", { requestId, resource: "mg_cadastros" });
   if (!authz.ok) return authz.response;
 
+  const visRole = resolvePapelVisibilidade({
+    role: authz.org.role,
+    isPlatformAdmin: authz.user.is_platform_admin,
+    support: authz.user.support,
+  });
+  const podeVerCustos = podeVerCustosMargem(visRole);
+
   const includeInactive = req.nextUrl.searchParams.get("includeInactive") === "true";
 
   try {
     const supabase = await createClient();
     const data = await listarCadastrosCompletoOrg(supabase, authz.org.orgId, includeInactive);
-    return ok(data, { requestId });
+    const payload = podeVerCustos
+      ? data
+      : {
+          ...sanitizarOrcamentoPorPapel(
+            {
+              ...data,
+              centrosCustoRkw: [],
+            },
+            visRole,
+          ),
+          centrosCustoRkw: [],
+        };
+    return ok(payload, { requestId });
   } catch (err) {
     return handleMgRepoError(err, requestId, "Erro ao carregar cadastros técnicos.");
   }

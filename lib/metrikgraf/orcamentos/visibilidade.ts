@@ -122,6 +122,9 @@ function isSensitiveKey(key: string, parentKey?: string): boolean {
   if (parentKey === "acabamentos" && key === "detalhe") {
     return true;
   }
+  if (parentKey === "comparadorMaquinas" && key === "badge") {
+    return true;
+  }
   return false;
 }
 

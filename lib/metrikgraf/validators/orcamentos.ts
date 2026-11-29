@@ -221,10 +221,10 @@ export const ClienteSnapshotSchema = z.object({
 export type ClienteSnapshot = z.infer<typeof ClienteSnapshotSchema>;
 
 export const OrcamentoPayloadSchema = z.object({
-  contactId: z.string().uuid().nullable().optional().default(null),
-  leadId: z.string().uuid().nullable().optional().default(null),
-  conversationId: z.string().uuid().nullable().optional().default(null),
-  proposalId: z.string().uuid().nullable().optional().default(null),
+  contactId: z.string().uuid().nullable().optional(),
+  leadId: z.string().uuid().nullable().optional(),
+  conversationId: z.string().uuid().nullable().optional(),
+  proposalId: z.string().uuid().nullable().optional(),
   status: OrcamentoStatusEnum.default("rascunho"),
   validadeDias: z.number().int().min(1).max(365).default(30),
   vendedorNome: z.string().trim().min(2).max(120).default("Atendimento Comercial"),
@@ -284,18 +284,23 @@ export const OrcamentoCreateInputSchema = z.preprocess((raw) => {
     "cliente_email" in obj ||
     "contact_id" in obj;
 
-  const clienteId =
-    obj.contactId !== undefined
-      ? obj.contactId
-      : obj.contact_id !== undefined
-        ? obj.contact_id
-        : (existingCliente.clienteId ?? null);
+  const hasObjContactId = obj.contactId !== undefined;
+  const hasSnakeContactId = obj.contact_id !== undefined;
+  const hasClienteId = existingCliente.clienteId !== undefined;
+
+  const clienteId = hasObjContactId
+    ? obj.contactId
+    : hasSnakeContactId
+      ? obj.contact_id
+      : hasClienteId
+        ? existingCliente.clienteId
+        : undefined;
 
   const clienteMerged =
     hasAnyFlatCliente || !obj.cliente
       ? {
           ...existingCliente,
-          clienteId,
+          ...(clienteId !== undefined ? { clienteId } : {}),
           ...(hasClienteNomeFlat ? { nomeRazao: obj.cliente_nome } : {}),
           ...("cliente_telefone" in obj ? { telefoneSolicitante: obj.cliente_telefone ?? "" } : {}),
           ...("cliente_documento" in obj ? { cpfCnpj: obj.cliente_documento ?? null } : {}),
@@ -303,22 +308,37 @@ export const OrcamentoCreateInputSchema = z.preprocess((raw) => {
         }
       : existingCliente;
 
-  const contactIdVal =
-    obj.contactId !== undefined
-      ? obj.contactId
-      : obj.contact_id !== undefined
-        ? obj.contact_id
-        : typeof existingCliente.clienteId === "string" && existingCliente.clienteId.trim().length > 0
+  const contactIdVal = hasObjContactId
+    ? obj.contactId
+    : hasSnakeContactId
+      ? obj.contact_id
+      : hasClienteId
+        ? typeof existingCliente.clienteId === "string" && existingCliente.clienteId.trim().length > 0
           ? existingCliente.clienteId
-          : null;
+          : null
+        : undefined;
+
+  const leadIdVal =
+    obj.leadId !== undefined ? obj.leadId : obj.lead_id !== undefined ? obj.lead_id : undefined;
+  const conversationIdVal =
+    obj.conversationId !== undefined
+      ? obj.conversationId
+      : obj.conversation_id !== undefined
+        ? obj.conversation_id
+        : undefined;
+  const proposalIdVal =
+    obj.proposalId !== undefined
+      ? obj.proposalId
+      : obj.proposal_id !== undefined
+        ? obj.proposal_id
+        : undefined;
 
   return {
     ...obj,
     contactId: contactIdVal,
-    leadId: obj.leadId !== undefined ? obj.leadId : (obj.lead_id ?? null),
-    conversationId:
-      obj.conversationId !== undefined ? obj.conversationId : (obj.conversation_id ?? null),
-    proposalId: obj.proposalId !== undefined ? obj.proposalId : (obj.proposal_id ?? null),
+    leadId: leadIdVal,
+    conversationId: conversationIdVal,
+    proposalId: proposalIdVal,
     validadeDias: obj.validadeDias ?? obj.validade_dias ?? 30,
     vendedorNome: obj.vendedorNome ?? obj.vendedor_nome ?? "Atendimento Comercial",
     formaPagamento: obj.formaPagamento ?? obj.forma_pagamento ?? "Pix",
