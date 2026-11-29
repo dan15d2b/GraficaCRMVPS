@@ -39,6 +39,12 @@ import { createClient } from "@/lib/supabase/server";
 import { observeServiceOrigin } from "@/lib/atendimento/origem";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { traduzir } from "@/lib/i18n/dicionario";
+import { logger } from "@/lib/logger";
+import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
+import {
+  tratarPerdaNegocioGrafica,
+  validarTravaEtapaGrafica,
+} from "@/lib/metrikgraf/integracao/travasFunil";
 
 export const dynamic = "force-dynamic";
 
@@ -173,7 +179,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       // etapa de perda não é uma perda nova.
       const { data: etapaDeDestino, error: etapaErr } = await supabase
         .from("crm_stages")
-        .select("id, name, is_lost, is_won")
+        .select("id, name, slug, is_lost, is_won")
         .eq("id", input.params.stage_id)
         .maybeSingle();
       if (etapaErr) return fail("internal_error", etapaErr.message, 500, { requestId });
@@ -239,6 +245,42 @@ export async function POST(req: NextRequest): Promise<Response> {
         return fail(recusaDeReabertura.codigo, recusaDeReabertura.mensagem, 409, {
           requestId,
           details: { lead_ids: reabertosNoLote, use: "/api/v1/leads/{id}/retomar" },
+        });
+      }
+
+      // Travas rígidas MetrikGraf (Acompanhar Proposta / Em Produção) antes do RPC atômico.
+      const travasBloqueadas: { code: string; message: string; leadIds: string[] } = {
+        code: "",
+        message: "",
+        leadIds: [],
+      };
+      try {
+        for (const linha of visible) {
+          if (linha.stage_id === etapaDeDestino.id) continue;
+          const travaGrafica = await validarTravaEtapaGrafica(
+            supabase,
+            organizationId,
+            linha.id,
+            etapaDeDestino as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
+          );
+          if (!travaGrafica.ok) {
+            if (!travasBloqueadas.code) {
+              travasBloqueadas.code = travaGrafica.code;
+              travasBloqueadas.message = t(travaGrafica.message);
+            }
+            travasBloqueadas.leadIds.push(linha.id);
+          }
+        }
+      } catch (err) {
+        if (err instanceof ApiError || err instanceof RepoError) {
+          return fail(err.code, err.message, err.status, { requestId });
+        }
+        throw err;
+      }
+      if (travasBloqueadas.leadIds.length > 0) {
+        return fail(travasBloqueadas.code, travasBloqueadas.message, 422, {
+          requestId,
+          details: { lead_ids: travasBloqueadas.leadIds },
         });
       }
 
@@ -431,6 +473,15 @@ export async function POST(req: NextRequest): Promise<Response> {
             });
           }
           if (perdaNova) {
+            try {
+              await tratarPerdaNegocioGrafica(supabase, organizationId, row.lead_id);
+            } catch (erro) {
+              logger.warn("leads/bulk: falha ao sincronizar perda com orçamento/O.S.", {
+                organizationId,
+                leadId: row.lead_id,
+                erro: erro instanceof Error ? erro.message : String(erro),
+              });
+            }
             // A auditoria da PERDA, por lead (#2887), como a `/lose` faz
             // (`encerraDemanda`): o negócio perdido entra no audit log com o
             // motivo COM QUE foi perdido. O `lead.bulk_action` agregado — no

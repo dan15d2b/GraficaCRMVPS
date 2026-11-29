@@ -172,4 +172,9 @@ export {
   // erro de compilação na primeira tela que precisasse dos dois.
   ShoppingCart,
   LinkSimple as LinkIcon,
+  Calculator,
+  Package,
+  Printer,
+  Sliders,
+  Wrench,
 } from "@phosphor-icons/react/dist/ssr";

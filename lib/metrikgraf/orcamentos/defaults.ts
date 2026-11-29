@@ -1,0 +1,588 @@
+import type { FinishRecord, MachineRecord, SubstrateRecord } from "@/lib/metrikgraf/cadastros/defaults";
+import {
+  buildSubstrateProfileGroups,
+  findProfileForSubstrateCode,
+} from "@/lib/metrikgraf/catalog/substrateVariations";
+import type { ClienteRecord, ConfigFinanceiraResumo, ProdutoTemplateRecord } from "@/lib/metrikgraf/comercial/defaults";
+import type { SemaforoMargem } from "@/lib/metrikgraf/engine";
+import { calcularOrcamentoCompleto } from "@/lib/metrikgraf/orcamentos/calculator";
+import type {
+  ClienteSnapshot,
+  CondicaoPagamentoTipo,
+  FormaPagamentoOrcamento,
+  OrcamentoAcabamentoDraft,
+  OrcamentoItemDraft,
+  OrcamentoPayload,
+  OrcamentoPlanoDraft,
+  OrcamentoStatus,
+} from "@/lib/metrikgraf/validators/orcamentos";
+
+export interface TenantEmpresaInfo {
+  id: string;
+  nomeFantasia: string;
+  razaoSocial: string;
+  cnpj: string;
+  inscricaoEstadual: string;
+  telefoneWhatsapp: string;
+  enderecoCompleto: string;
+  logoUrl: string | null;
+}
+
+export interface ConfigFinanceiraCompleta extends ConfigFinanceiraResumo {
+  taxa_dinheiro_pct: number;
+  taxa_debito_pct: number;
+  taxas_credito_parcelas_json: Record<number, number>;
+}
+
+export interface OrcamentoRecord extends OrcamentoPayload {
+  id: string;
+  numeroSequencial: number;
+  revisao: number;
+  codigoExibicao: string;
+  semaforoMargem?: SemaforoMargem;
+  enviadoWhatsappEm?: string | null;
+  ativo: boolean;
+  criadoEm: string;
+  atualizadoEm: string;
+  isNew?: boolean;
+}
+
+export const DEFAULT_TENANT_EMPRESA: TenantEmpresaInfo = {
+  id: "11111111-1111-4111-8111-111111111111",
+  nomeFantasia: "MetrikGraf Gráfica & Comunicação Visual",
+  razaoSocial: "MetrikGraf Indústria Gráfica e Comunicação Visual Ltda",
+  cnpj: "00.000.000/0001-00",
+  inscricaoEstadual: "ISENTO",
+  telefoneWhatsapp: "(61) 99999-0000",
+  enderecoCompleto: "SCLN 205 Bloco A — Asa Norte, Brasília/DF • CEP 70843-510",
+  logoUrl: null,
+};
+
+export const DEFAULT_CONFIG_FINANCEIRA_COMPLETA: ConfigFinanceiraCompleta = {
+  margem_lucro_padrao_pct: 35,
+  margem_minima_alerta_pct: 20,
+  impostos_padrao_pct: 14.7,
+  taxa_pix_pct: 0,
+  taxa_dinheiro_pct: 0,
+  taxa_debito_pct: 1.49,
+  taxas_credito_parcelas_json: {
+    1: 3.19,
+    2: 4.59,
+    3: 5.99,
+    4: 7.39,
+    5: 8.79,
+    6: 10.19,
+    7: 11.2,
+    8: 12.1,
+    9: 13.0,
+    10: 13.8,
+    11: 14.35,
+    12: 14.9,
+  },
+};
+
+export const STATUS_ORCAMENTO_META: Record<
+  OrcamentoStatus,
+  { label: string; bg: string; color: string }
+> = {
+  rascunho: {
+    label: "Rascunho",
+    bg: "var(--crm-surface-muted)",
+    color: "var(--crm-text-muted)",
+  },
+  enviado: {
+    label: "Enviado",
+    bg: "var(--crm-accent-soft)",
+    color: "var(--crm-accent)",
+  },
+  aprovado: {
+    label: "Aprovado",
+    bg: "var(--crm-accent)",
+    color: "var(--crm-accent-fg)",
+  },
+  recusado: {
+    label: "Recusado",
+    bg: "var(--crm-coral-soft)",
+    color: "var(--crm-coral-fg)",
+  },
+  convertido_os: {
+    label: "Convertido O.S.",
+    bg: "var(--crm-amber-soft)",
+    color: "var(--crm-amber-fg)",
+  },
+};
+
+export const FORMAS_PAGAMENTO_OPTIONS: Array<{
+  id: FormaPagamentoOrcamento;
+  label: string;
+  desc: string;
+}> = [
+  { id: "Pix", label: "PIX", desc: "Transferência instantânea" },
+  { id: "Dinheiro", label: "Dinheiro", desc: "Pagamento na loja" },
+  { id: "CartaoDebito", label: "Débito", desc: "Aprovação imediata" },
+  { id: "CartaoCredito", label: "Crédito", desc: "1× a 12× operadora" },
+  { id: "BoletoPJ", label: "Boleto / Faturado", desc: "Cobrança faturada" },
+];
+
+export const CONDICAO_PAGAMENTO_OPTIONS: Array<{
+  id: CondicaoPagamentoTipo;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: "a_vista", label: "À Vista (100% Integral)", shortLabel: "À Vista" },
+  { id: "sinal_50_50", label: "50% Entrada + 50% Entrega", shortLabel: "50% + 50%" },
+  { id: "faturado", label: "Faturado (Sem entrada)", shortLabel: "Faturado" },
+  { id: "entrada_personalizada", label: "Entrada Personalizada (%)", shortLabel: "Entrada %" },
+  { id: "parcelado", label: "Parcelado (Cartão)", shortLabel: "Parcelado" },
+];
+
+export function formatCondicaoPagamentoTexto(params: {
+  formaPagamento: FormaPagamentoOrcamento;
+  condicaoPagamento: CondicaoPagamentoTipo;
+  entradaPct?: number;
+  prazoFaturamentoDias?: number;
+  parcelasCredito?: number;
+}): string {
+  const formaLabel =
+    params.formaPagamento === "Pix"
+      ? "PIX"
+      : params.formaPagamento === "Dinheiro"
+        ? "Dinheiro"
+        : params.formaPagamento === "CartaoDebito"
+          ? "Cartão de Débito"
+          : params.formaPagamento === "CartaoCredito"
+            ? "Cartão de Crédito"
+            : "Boleto Bancário";
+
+  if (params.condicaoPagamento === "faturado") {
+    const dias = Math.max(1, params.prazoFaturamentoDias ?? 30);
+    return `${formaLabel} — Faturado ${dias} dias (sem entrada)`;
+  }
+  if (params.condicaoPagamento === "sinal_50_50") {
+    return `${formaLabel} — 50% entrada + 50% na entrega`;
+  }
+  if (params.condicaoPagamento === "entrada_personalizada") {
+    const ent = Math.max(0, Math.min(100, params.entradaPct ?? 30));
+    const saldo = Math.max(0, 100 - ent);
+    return `${formaLabel} — ${ent}% entrada + ${saldo}% na entrega`;
+  }
+  if (params.condicaoPagamento === "parcelado" || params.formaPagamento === "CartaoCredito") {
+    const p = Math.max(1, params.parcelasCredito ?? 1);
+    return `${formaLabel} em ${p}×`;
+  }
+  return `${formaLabel} — À Vista (100%)`;
+}
+
+export function formatCodigoOrcamento(numeroSeq: number, revisao: number): string {
+  const numStr = String(Math.max(1, Math.trunc(numeroSeq))).padStart(6, "0");
+  const revStr = String(Math.max(1, Math.trunc(revisao))).padStart(2, "0");
+  return `${numStr}.${revStr}`;
+}
+
+export function clientRecordToSnapshot(cli: ClienteRecord): ClienteSnapshot {
+  const email = (cli as { email?: string | null }).email ?? null;
+  return {
+    clienteId: cli.id,
+    tipoPessoa: cli.tipo_pessoa,
+    grupoCliente: cli.grupo_cliente,
+    nomeRazao: cli.nome_razao,
+    nomeFantasia: cli.nome_fantasia ?? null,
+    cpfCnpj: cli.cpf_cnpj ?? null,
+    inscricaoEstadual: cli.inscricao_estadual ?? null,
+    inscricaoMunicipal: cli.inscricao_municipal ?? null,
+    telefoneEmpresa: cli.telefone_empresa ?? null,
+    solicitanteNome: cli.solicitante_nome ?? cli.nome_razao,
+    telefoneSolicitante: cli.telefone_solicitante,
+    email,
+    enderecoCompleto: cli.endereco_completo ?? null,
+  };
+}
+
+export function createFinishDraftFromCadastro(
+  finish: FinishRecord,
+  machines: MachineRecord[]
+): OrcamentoAcabamentoDraft {
+  const linked = finish.maquina_id ? machines.find((m) => m.id === finish.maquina_id) : undefined;
+  return {
+    id: `acb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    acabamentoCodigo: finish.preset_origem_codigo || finish.id,
+    nome: finish.nome,
+    categoria: finish.categoria,
+    unidadeCalculo: finish.unidade_calculo,
+    checked: true,
+    custoInsumoAuto: finish.custo_insumo_unitario,
+    custoHoraRkwAuto: linked ? linked.custo_hora_rkw_efetivo : finish.custo_hora_rkw,
+    tempoSetupMinAuto: finish.tempo_setup_min,
+    velocidadeHoraAuto: finish.velocidade_hora,
+    custoManualOverride: null,
+    fornecedorObs: "",
+  };
+}
+
+export function createBlankPlanoOrcamento(
+  patch?: Partial<OrcamentoPlanoDraft>
+): OrcamentoPlanoDraft {
+  return {
+    id: `pln-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    nome: "Plano #1",
+    substratoPerfilKey: null,
+    substratoEspecificacao: null,
+    substratoFormatoModo: "auto_melhor",
+    substratoCodigo: null,
+    substratoNome: null,
+    maquinaCodigo: null,
+    maquinaNome: null,
+    larguraCm: 21,
+    alturaCm: 29.7,
+    paginasOuVias: 1,
+    ehPaginado: false,
+    cores: "4x4",
+    densidade: "Media",
+    cutMode: "auto",
+    manualCutParts: 4,
+    manualCutWCm: 33,
+    manualCutHCm: 48,
+    rotatedManual: false,
+    montagemManualOverride: null,
+    horasMaquinaOverride: null,
+    custoUnitarioSubstratoOverride: null,
+    custoHoraRkwOverride: null,
+    ...patch,
+  };
+}
+
+export function createOrcamentoItemFromProduto(
+  produto: ProdutoTemplateRecord | null,
+  catalog: {
+    machines: MachineRecord[];
+    substrates: SubstrateRecord[];
+    finishes: FinishRecord[];
+  },
+  ordem = 1
+): OrcamentoItemDraft {
+  const planoTpl = produto?.planos_padrao_json[0];
+  const subMatch = planoTpl?.substrato_codigo
+    ? catalog.substrates.find(
+        (s) => s.preset_origem_codigo === planoTpl.substrato_codigo || s.id === planoTpl.substrato_codigo
+      )
+    : undefined;
+  const subGroups = buildSubstrateProfileGroups(catalog.substrates);
+  const subCodeResolved = subMatch ? subMatch.preset_origem_codigo || subMatch.id : (planoTpl?.substrato_codigo ?? null);
+  const profileMatch = findProfileForSubstrateCode(subGroups, subCodeResolved);
+  const maqMatch = planoTpl?.maquina_codigo
+    ? catalog.machines.find(
+        (m) => m.preset_origem_codigo === planoTpl.maquina_codigo || m.id === planoTpl.maquina_codigo
+      )
+    : undefined;
+
+  const isChapa = subMatch?.formato_tipo === "chapa";
+  const isAcm =
+    isChapa &&
+    (Boolean(subMatch?.regras_calculo_json?.permite_bandeja_acm) ||
+      subMatch?.nome.toLowerCase().includes("acm"));
+
+  const plano = createBlankPlanoOrcamento({
+    nome: planoTpl?.nome || `Plano #${ordem}`,
+    substratoPerfilKey: profileMatch.group?.profileKey ?? null,
+    substratoEspecificacao: profileMatch.candidate?.especificacao ?? null,
+    substratoFormatoModo: "auto_melhor",
+    substratoCodigo: subCodeResolved,
+    substratoNome: subMatch?.nome ?? planoTpl?.substrato_nome ?? null,
+    maquinaCodigo: maqMatch ? maqMatch.preset_origem_codigo || maqMatch.id : (planoTpl?.maquina_codigo ?? null),
+    maquinaNome: maqMatch?.nome ?? planoTpl?.maquina_nome ?? null,
+    larguraCm: planoTpl ? Math.max(1, Math.round((planoTpl.largura_mm / 10) * 100) / 100) : 21,
+    alturaCm: planoTpl ? Math.max(1, Math.round((planoTpl.altura_mm / 10) * 100) / 100) : 29.7,
+    paginasOuVias: 1,
+    ehPaginado: Boolean(produto?.exige_paginas),
+    cores: planoTpl?.cores || "4x4",
+    chapaConfig: isChapa
+      ? {
+          tipoServico: isAcm ? "bandeja_acm" : "chapa_plana",
+          fatiamentoModo: "automatico",
+          colunasManuais: 1,
+          linhasManuais: 1,
+          dobraUniforme: true,
+          dobraSuperiorCm: isAcm ? 3.5 : 0,
+          dobraInferiorCm: isAcm ? 3.5 : 0,
+          dobraEsquerdaCm: isAcm ? 3.5 : 0,
+          dobraDireitaCm: isAcm ? 3.5 : 0,
+          retornoDobraCm: 0,
+          juntaDilatacaoCm: isAcm ? 1 : 0,
+          profundidadeTotemCm: 25,
+          facesTotem: 2,
+          diametroFresaMm: 6,
+          distanciaEntrePecasMm: 10,
+          margemBordaChapaMm: 15,
+        }
+      : undefined,
+    metalonConfig:
+      isAcm || planoTpl?.aplicacao === "fachada"
+        ? {
+            enabled: planoTpl?.aplicacao === "fachada",
+            perfilLarguraMm: 25,
+            perfilAlturaMm: 25,
+            profundidadeCm: 0,
+            espacamentoVerticalMaxCm: 100,
+            montantesOverride: null,
+            custoPorBarra: 64,
+            pesoPorMetroKg: 1.32,
+            recuoPerimetralCm: 0,
+          }
+        : undefined,
+  });
+
+  const finishesMapByCode = new Map(
+    catalog.finishes.map((f) => [f.preset_origem_codigo || f.id, f])
+  );
+  const finishesMapByName = new Map(
+    catalog.finishes.map((f) => [f.nome.toLowerCase(), f])
+  );
+
+  const acabamentos: OrcamentoAcabamentoDraft[] = (produto?.acabamentos_comuns_json ?? []).map(
+    (ac, idx) => {
+      const ref =
+        (ac.acabamento_codigo ? finishesMapByCode.get(ac.acabamento_codigo) : undefined) ??
+        finishesMapByName.get(ac.nome.toLowerCase());
+      if (ref) {
+        return createFinishDraftFromCadastro(ref, catalog.machines);
+      }
+      return {
+        id: `acb-${Date.now()}-${idx}`,
+        acabamentoCodigo: ac.acabamento_codigo ?? null,
+        nome: ac.nome,
+        categoria: ac.tipo === "terceirizado" ? "terceirizado" : "personalizado",
+        unidadeCalculo: ac.unidade_calculo || "unidade",
+        checked: true,
+        custoInsumoAuto: 0,
+        custoHoraRkwAuto: 0,
+        tempoSetupMinAuto: 0,
+        velocidadeHoraAuto: 100,
+        custoManualOverride: ac.custo_manual > 0 ? ac.custo_manual : null,
+        fornecedorObs: ac.fornecedor_obs ?? "",
+      };
+    }
+  );
+
+  const hasInstFinish = acabamentos.some((a) => a.categoria === "instalacao_cv");
+
+  return {
+    id: `itm-${Date.now()}-${ordem}-${Math.random().toString(36).slice(2, 5)}`,
+    tipoOrcamentoId: produto?.id ?? null,
+    tipoOrcamentoNome: produto?.nome ?? "Serviço Personalizado",
+    tituloServico: produto ? produto.nome : `Serviço Personalizado #${ordem}`,
+    quantidade:
+      planoTpl?.aplicacao === "fachada" || subMatch?.formato_tipo === "chapa"
+        ? 1
+        : planoTpl?.aplicacao === "comunicacao_visual"
+          ? 2
+          : 1000,
+    unidadeComercial: planoTpl?.aplicacao === "fachada" ? "Conj" : "Un",
+    prazoDiasUteis: planoTpl?.aplicacao === "fachada" ? 10 : 4,
+    sangriaMm: produto?.sangria_padrao_mm ?? 3,
+    travaFibra: produto?.trava_fibra ?? false,
+    margemTipoPct: produto?.margem_padrao_pct ?? null,
+    impostosTipoPct: produto?.impostos_padrao_pct ?? null,
+    planos: [plano],
+    acabamentos,
+    insumosAvulsos: [],
+    instalacao: {
+      ativo: hasInstFinish,
+      equipeDescricao: "Equipe Técnica em Campo",
+      horasCampo: hasInstFinish ? 4 : 0,
+      valorHoraEquipe: 145,
+      deslocamentoKm: hasInstFinish ? 20 : 0,
+      valorKm: 2.5,
+      custoInfraEstrutura: 0,
+      adicionalNoturnoShopping: false,
+    },
+    matriz: {
+      ativo: false,
+      descricao: "Faca Especial / Matriz CNC",
+      reaproveitar: false,
+      custoConfeccao: 180,
+    },
+    observacoesComerciais:
+      "Prazo contado em dias úteis após aprovação final da arte e confirmação do sinal.",
+    instrucoesTecnicasInternas: planoTpl?.observacoes || "",
+  };
+}
+
+export function createBlankOrcamento(params: {
+  nextNumeroSeq: number;
+  cliente?: ClienteRecord | null;
+  produto?: ProdutoTemplateRecord | null;
+  catalog: {
+    machines: MachineRecord[];
+    substrates: SubstrateRecord[];
+    finishes: FinishRecord[];
+  };
+}): OrcamentoRecord {
+  const nowIso = new Date().toISOString();
+  const numSeq = Math.max(1001, params.nextNumeroSeq);
+  const cliente = params.cliente
+    ? clientRecordToSnapshot(params.cliente)
+    : {
+        clienteId: null,
+        tipoPessoa: "PJ" as const,
+        grupoCliente: "empresa" as const,
+        nomeRazao: "",
+        nomeFantasia: null,
+        cpfCnpj: null,
+        inscricaoEstadual: null,
+        inscricaoMunicipal: null,
+        telefoneEmpresa: null,
+        solicitanteNome: "",
+        telefoneSolicitante: "",
+        email: null,
+        enderecoCompleto: null,
+      };
+
+  const firstItem = createOrcamentoItemFromProduto(params.produto ?? null, params.catalog, 1);
+
+  return {
+    id: `new-orc-${Date.now()}`,
+    contactId: params.cliente?.id ?? null,
+    leadId: null,
+    conversationId: null,
+    proposalId: null,
+    numeroSequencial: numSeq,
+    revisao: 1,
+    codigoExibicao: formatCodigoOrcamento(numSeq, 1),
+    status: "rascunho",
+    validadeDias: 30,
+    vendedorNome: "Atendimento Comercial",
+    cliente,
+    formaPagamento: "Pix",
+    condicaoPagamento: "a_vista",
+    entradaPct: 0,
+    prazoFaturamentoDias: 30,
+    parcelasCredito: 1,
+    condicaoPagamentoTexto: "PIX — À Vista (100%)",
+    margemOverridePct: null,
+    impostosOverridePct: null,
+    totalManualOverride: null,
+    observacoesComerciais:
+      "Início da produção condicionado à aprovação final da arte.",
+    instrucoesTecnicasInternas: "",
+    itens: [firstItem],
+    custoTotalCalculado: 0,
+    valorTotalCalculado: 0,
+    lucroLiquidoCalculado: 0,
+    overridesDetectados: [],
+    incrementRevisao: false,
+    ativo: true,
+    criadoEm: nowIso,
+    atualizadoEm: nowIso,
+    isNew: true,
+  };
+}
+
+export function buildDefaultOrcamentosSeed(params: {
+  clientes: ClienteRecord[];
+  produtos: ProdutoTemplateRecord[];
+  catalog: {
+    machines: MachineRecord[];
+    substrates: SubstrateRecord[];
+    finishes: FinishRecord[];
+  };
+  configFinanceira: ConfigFinanceiraCompleta;
+}): OrcamentoRecord[] {
+  const cliEmpresa = params.clientes[0];
+  const cliGov = params.clientes[1] ?? params.clientes[0];
+  const cliFinal = params.clientes[2] ?? params.clientes[0];
+
+  const prodFolder = params.produtos[0];
+  const prodLona = params.produtos[4] ?? params.produtos[0];
+  const prodFachada = params.produtos[7] ?? params.produtos[0];
+
+  const makeSeeded = (
+    id: string,
+    numeroSeq: number,
+    status: OrcamentoStatus,
+    cliente: ClienteRecord | undefined,
+    produto: ProdutoTemplateRecord | undefined,
+    customizeItem?: (it: OrcamentoItemDraft) => OrcamentoItemDraft,
+    paymentPatch?: Partial<Pick<OrcamentoRecord, "formaPagamento" | "condicaoPagamento" | "entradaPct" | "prazoFaturamentoDias" | "condicaoPagamentoTexto">>
+  ): OrcamentoRecord => {
+    const base = createBlankOrcamento({
+      nextNumeroSeq: numeroSeq,
+      cliente: cliente ?? null,
+      produto: produto ?? null,
+      catalog: params.catalog,
+    });
+    if (paymentPatch) {
+      Object.assign(base, paymentPatch);
+    }
+    if (customizeItem) {
+      base.itens = base.itens.map(customizeItem);
+    }
+    const calc = calcularOrcamentoCompleto(base, params.catalog, params.configFinanceira);
+    return {
+      ...base,
+      id,
+      status,
+      custoTotalCalculado: calc.custoTotal,
+      valorTotalCalculado: calc.valorFinalComTaxas,
+      lucroLiquidoCalculado: calc.lucroLiquidoReal,
+      isNew: false,
+    };
+  };
+
+  return [
+    makeSeeded(
+      "00000000-0000-4000-8000-000000000701",
+      1001,
+      "enviado",
+      cliEmpresa,
+      prodFolder,
+      (it) => ({
+        ...it,
+        tituloServico: "Folder Institucional A4 — 2 Dobras (4×4 Cores)",
+        quantidade: 1000,
+      }),
+      {
+        formaPagamento: "Pix",
+        condicaoPagamento: "sinal_50_50",
+        entradaPct: 50,
+        condicaoPagamentoTexto: "PIX — 50% entrada + 50% na entrega",
+      }
+    ),
+    makeSeeded(
+      "00000000-0000-4000-8000-000000000702",
+      1002,
+      "aprovado",
+      cliGov,
+      prodFachada,
+      (it) => ({
+        ...it,
+        tituloServico: "Fachada em Bandejas ACM 3mm + Estrutura Metalon (4,00×1,20m)",
+        quantidade: 1,
+      }),
+      {
+        formaPagamento: "BoletoPJ",
+        condicaoPagamento: "faturado",
+        entradaPct: 0,
+        prazoFaturamentoDias: 30,
+        condicaoPagamentoTexto: "Boleto Bancário — Faturado 30 dias (sem entrada)",
+      }
+    ),
+    makeSeeded(
+      "00000000-0000-4000-8000-000000000703",
+      1003,
+      "rascunho",
+      cliFinal,
+      prodLona,
+      (it) => ({
+        ...it,
+        tituloServico: "Banner Promocional Lona 440g c/ Bainha & Ilhós",
+        quantidade: 4,
+      }),
+      {
+        formaPagamento: "Pix",
+        condicaoPagamento: "a_vista",
+        entradaPct: 0,
+        condicaoPagamentoTexto: "PIX — À Vista (100%)",
+      }
+    ),
+  ];
+}

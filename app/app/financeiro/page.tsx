@@ -1,27 +1,22 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-
 import { requireAuth, resolveActiveOrg } from "@/lib/auth/server";
-import { createClient } from "@/lib/supabase/server";
-import { buscaEmLotes } from "@/lib/supabase/em-lotes";
+import { roleAtLeast } from "@/lib/auth/types";
 import {
   calcularMetricasFinanceiras,
   type LeadFinanceiro,
 } from "@/lib/financeiro/metricas";
+import { traduzir } from "@/lib/i18n/dicionario";
+import { buscaEmLotes } from "@/lib/supabase/em-lotes";
+import { createClient } from "@/lib/supabase/server";
 import { FinanceiroClient } from "./_client";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
-  title: "Dashboard Financeira",
-  description: "Faturamento, comparativo mensal, ticket médio e projeção de receita",
+  title: "Financeiro",
+  description:
+    "Contas a pagar e receber, fluxo de caixa, documentos fiscais, leitor de boleto PDF e vendas.",
 };
-
-interface PipelineRow {
-  id: string;
-  name: string;
-  is_default: boolean;
-  position: number;
-}
 
 interface StageRow {
   id: string;
@@ -47,60 +42,73 @@ export default async function FinanceiroPage() {
   const activeOrg = await resolveActiveOrg(user);
   if (!activeOrg) redirect("/app");
 
+  const isBypassPlatform = user.is_platform_admin && !user.support;
+  if (!isBypassPlatform && !roleAtLeast(activeOrg.role, "manager")) {
+    redirect("/403");
+  }
+
+  const t = (texto: string) => traduzir(texto, user.idioma);
   const supabase = await createClient();
 
-  // 1. Funis da organização
-  const { data: pipelinesData } = await supabase
-    .from("crm_pipelines")
-    .select("id, name, is_default, position")
-    .eq("organization_id", activeOrg.orgId)
-    .eq("is_archived", false)
-    .order("position");
+  const [stagesRes, leadsRes, orgRes] = await Promise.all([
+    supabase
+      .from("crm_stages")
+      .select("id, pipeline_id, name, slug, position, color, is_won, is_lost")
+      .eq("organization_id", activeOrg.orgId)
+      .eq("is_archived", false)
+      .order("position"),
+    supabase
+      .from("crm_leads")
+      .select(
+        "id, title, value_cents, currency, stage_id, pipeline_id, contact_id, status, expected_close_date, created_at, updated_at, stage_changed_at, custom_fields",
+      )
+      .eq("organization_id", activeOrg.orgId)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("organizations")
+      .select("display_name, legal_name, cnpj")
+      .eq("id", activeOrg.orgId)
+      .maybeSingle(),
+  ]);
 
-  const pipelines = (pipelinesData ?? []) as PipelineRow[];
-  const pipelineIds = pipelines.map((p) => p.id);
+  if (stagesRes.error) {
+    throw new Error(`Erro ao carregar etapas do funil: ${stagesRes.error.message}`);
+  }
+  if (leadsRes.error) {
+    throw new Error(`Erro ao carregar negócios para métricas: ${leadsRes.error.message}`);
+  }
+  if (orgRes.error) {
+    throw new Error(`Erro ao carregar organização: ${orgRes.error.message}`);
+  }
 
-  // 2. Etapas de todos os funis ativos
-  const { data: stagesData } = await supabase
-    .from("crm_stages")
-    .select("id, pipeline_id, name, slug, position, color, is_won, is_lost")
-    .eq("organization_id", activeOrg.orgId)
-    .eq("is_archived", false)
-    .order("position");
-
-  const stages = (stagesData ?? []) as StageRow[];
+  const stages = (stagesRes.data ?? []) as StageRow[];
   const stagesMap = new Map(stages.map((s) => [s.id, s]));
+  const rawLeads = leadsRes.data ?? [];
 
-  // 3. Busca de todos os leads com valor ou fechados
-  const { data: leadsData } = await supabase
-    .from("crm_leads")
-    .select("id, title, value_cents, currency, stage_id, pipeline_id, contact_id, status, expected_close_date, created_at, updated_at, stage_changed_at, custom_fields")
-    .eq("organization_id", activeOrg.orgId)
-    .order("created_at", { ascending: false });
-
-  const rawLeads = leadsData ?? [];
-
-  // 4. Carrega contatos vinculados
   const contactIds = [
     ...new Set(
-      rawLeads.map((l) => l.contact_id).filter((c): c is string => typeof c === "string" && !!c)
+      rawLeads
+        .map((l) => l.contact_id)
+        .filter((c): c is string => typeof c === "string" && Boolean(c)),
     ),
   ];
 
   let contactsMap = new Map<string, ContactRow>();
   if (contactIds.length > 0) {
-    const { data: contactsData } = await buscaEmLotes(contactIds, (lote) =>
+    const { data: contactsData, error: contactsErr } = await buscaEmLotes(contactIds, (lote) =>
       supabase
         .from("contacts")
         .select("id, name, display_name, phone_number, email")
         .eq("organization_id", activeOrg.orgId)
-        .in("id", lote)
+        .in("id", lote),
     );
+    if (contactsErr) {
+      throw new Error(`Erro ao carregar contatos do financeiro: ${contactsErr.message}`);
+    }
     const contatos = (contactsData ?? []) as ContactRow[];
     contactsMap = new Map(contatos.map((c) => [c.id, c]));
   }
 
-  // 5. Monta leads enriquecidos
   const leadsFinanceiros: LeadFinanceiro[] = rawLeads.map((l) => {
     const stage = stagesMap.get(l.stage_id);
     const contact = l.contact_id ? contactsMap.get(l.contact_id) : null;
@@ -135,15 +143,29 @@ export default async function FinanceiroPage() {
     };
   });
 
-  // 6. Calcula métricas consolidadas
   const metricas = calcularMetricasFinanceiras(leadsFinanceiros, new Date());
+  const orgRow = (orgRes.data as Record<string, unknown> | null) ?? null;
 
   return (
-    <div className="flex h-full flex-col p-6 space-y-6">
+    <div className="flex min-h-0 flex-col gap-6 p-4 sm:p-6">
+      <header>
+        <h1 className="text-2xl font-semibold tracking-tight">{t("Financeiro")}</h1>
+        <p className="text-sm text-muted-foreground">
+          {t(
+            "Contas a pagar e receber, fluxo de caixa, boletos PDF, documentos fiscais e vendas.",
+          )}
+        </p>
+      </header>
+
       <FinanceiroClient
         metricasIniciais={metricas}
         leads={leadsFinanceiros}
         orgName={activeOrg.name}
+        empresaCabecalho={{
+          nomeFantasia: String(orgRow?.display_name ?? activeOrg.name),
+          razaoSocial: String(orgRow?.legal_name ?? orgRow?.display_name ?? activeOrg.name),
+          cnpj: orgRow?.cnpj ? String(orgRow.cnpj) : null,
+        }}
       />
     </div>
   );

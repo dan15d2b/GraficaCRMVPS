@@ -1498,6 +1498,45 @@ export const AUDIT_ACTIONS = [
   // verificação, pois a trilha append-only não é lugar para identidade pessoal.
   "org.resend_account_connected",
   "org.resend_account_disconnected",
+  // Cadastros técnicos, presets, RKW, configuração financeira e onboarding da Gráfica (Fase 3)
+  "mg.cadastro_created",
+  "mg.cadastro_updated",
+  "mg.cadastro_inactivated",
+  "mg.presets_imported",
+  "mg.rkw_updated",
+  "mg.rkw_reprocessed",
+  "mg.config_financeira_updated",
+  "mg.onboarding_completed",
+  // Orçamentos Técnicos, Propostas e Contatos da Gráfica (Fase 4)
+  "mg.orcamento_saved",
+  "mg.orcamento_inactivated",
+  "mg.orcamento_proposta_generated",
+  "mg.orcamento_contact_created",
+  // Integração Inbox/WhatsApp, Aceite da Proposta e Ordens de Serviço da Gráfica (Fase 5)
+  "mg.orcamento_whatsapp_sent",
+  "mg.orcamento_whatsapp_simulated",
+  "mg.os_created_from_orcamento",
+  // Produção Unificada, Estoque Automático e Caixa de O.S. (Fase 6)
+  "mg.os_created",
+  "mg.os_moved",
+  "mg.os_updated",
+  "mg.os_payment_recorded",
+  "mg.os_stock_deducted",
+  // Estoque, Compras, Financeiro Único, Leitor PDF Boleto, Fiscal & Configurações (Fase 7)
+  "mg.estoque_insumo_created",
+  "mg.estoque_retalho_created",
+  "mg.estoque_adjusted",
+  "mg.fornecedor_created",
+  "mg.fornecedor_inactivated",
+  "mg.compra_recorded",
+  "mg.financeiro_lancamento_created",
+  "mg.financeiro_lancamento_paid",
+  "mg.financeiro_lancamento_reversed",
+  "mg.financeiro_rkw_imported",
+  "mg.boleto_pdf_parsed",
+  "mg.fiscal_cliente_linked",
+  "mg.fiscal_documento_emitted",
+  "mg.configuracoes_fiscais_updated",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */

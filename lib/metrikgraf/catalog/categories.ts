@@ -1,0 +1,393 @@
+export type MachineFamilyId =
+  | "offset"
+  | "digital_folha"
+  | "grande_formato"
+  | "plotter_recorte"
+  | "laminadora"
+  | "guilhotina_dobradeira"
+  | "router_cnc"
+  | "laser"
+  | "acabamento_equip";
+
+export type SubstrateFamilyId =
+  | "papeis"
+  | "bobinas_vinis"
+  | "chapas_rigidas"
+  | "fachadas_metalon"
+  | "madeiras"
+  | "tecidos_outros";
+
+export interface FamilyMeta<T extends string> {
+  id: T;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const MACHINE_FAMILIES: ReadonlyArray<FamilyMeta<MachineFamilyId>> = [
+  {
+    id: "offset",
+    label: "Offset & Flexografia",
+    shortLabel: "Offset",
+    description: "Plana 1/4, meia-folha, folha inteira; chapas, tinta kg, pinça e lavagem.",
+  },
+  {
+    id: "digital_folha",
+    label: "Digital Folha",
+    shortLabel: "Digital Folha",
+    description: "Produção laser/inkjet, cliques P&B e cor, formato banner e duplex.",
+  },
+  {
+    id: "grande_formato",
+    label: "Grande Formato (Plotter / UV / DTF)",
+    shortLabel: "Grande Formato",
+    description: "Plotters rolo, flatbed UV híbrida, sublimação e DTF; tinta/m² e branco.",
+  },
+  {
+    id: "plotter_recorte",
+    label: "Plotter de Recorte",
+    shortLabel: "Plotter Recorte",
+    description: "Boca de corte, margem de roletes, sensor óptico ARMS e lâmina.",
+  },
+  {
+    id: "laminadora",
+    label: "Laminadora",
+    shortLabel: "Laminadora",
+    description: "BOPP quente, laminação fria CV, aquecimento e consumo linear.",
+  },
+  {
+    id: "guilhotina_dobradeira",
+    label: "Guilhotina & Dobradeira",
+    shortLabel: "Guilhotina/Dobra",
+    description: "Boca de corte, altura máxima de pilha (mm), bolsas e programação.",
+  },
+  {
+    id: "router_cnc",
+    label: "Router CNC",
+    shortLabel: "Router CNC",
+    description: "Mesa X×Y, curso Z, diâmetro de fresa (kerf), espessura e spindle/h.",
+  },
+  {
+    id: "laser",
+    label: "Laser CO2 / Fibra",
+    shortLabel: "Laser CO2/Fibra",
+    description: "Área útil, potência W, kerf do feixe, corte vs gravação.",
+  },
+  {
+    id: "acabamento_equip",
+    label: "Equipamentos de Acabamento & Corte/Vinco",
+    shortLabel: "Acabamento / CV",
+    description: "Corte e vinco (batida/digital), encadernação, solda lona, prensa e UV.",
+  },
+];
+
+export const SUBSTRATE_FAMILIES: ReadonlyArray<FamilyMeta<SubstrateFamilyId>> = [
+  {
+    id: "papeis",
+    label: "1. Papéis & Cartões",
+    shortLabel: "Papéis",
+    description: "Couché, Offset, Supremo, Kraft, Adesivos folha e plásticos rígidos.",
+  },
+  {
+    id: "bobinas_vinis",
+    label: "2. Bobinas, Vinis & Lonas",
+    shortLabel: "Bobinas/Vinis",
+    description: "Lonas, vinis adesivos, DTF, BOPP e filmes em rolo contínuo.",
+  },
+  {
+    id: "chapas_rigidas",
+    label: "3. Chapas Rígidas",
+    shortLabel: "Chapas Rígidas",
+    description: "PVC Expandido, PS, Acrílico e Policarbonato para router/laser/UV.",
+  },
+  {
+    id: "fachadas_metalon",
+    label: "4. Materiais p/ Fachadas (ACM / Metal)",
+    shortLabel: "Fachadas / ACM",
+    description: "Chapas ACM 3–4mm, Aço Galvanizado, Metalon e perfis de fachada.",
+  },
+  {
+    id: "madeiras",
+    label: "5. Madeiras & Derivados",
+    shortLabel: "Madeiras/MDF",
+    description: "MDF cru/revestido, compensado e pinus p/ corte CNC/laser.",
+  },
+  {
+    id: "tecidos_outros",
+    label: "6. Tecidos & Outros",
+    shortLabel: "Tecidos/Outros",
+    description: "Tecidos sublimáticos, canvas, brindes e itens personalizados.",
+  },
+];
+
+const RAW_TO_MACHINE_FAMILY: Record<string, MachineFamilyId> = {
+  offset_plana: "offset",
+  flexografica: "offset",
+  offset: "offset",
+  digital_producao: "digital_folha",
+  digital_office_prod: "digital_folha",
+  digital_folha: "digital_folha",
+  plotter_ecosolvente: "grande_formato",
+  plotter_latex: "grande_formato",
+  plotter_uv_rolo: "grande_formato",
+  plotter_solvente: "grande_formato",
+  flatbed_uv: "grande_formato",
+  dtf_textil: "grande_formato",
+  dtf_uv: "grande_formato",
+  plotter_sublimatica: "grande_formato",
+  grande_formato: "grande_formato",
+  plotter_recorte: "plotter_recorte",
+  laminadora: "laminadora",
+  guilhotina_dobradeira: "guilhotina_dobradeira",
+  router_cnc: "router_cnc",
+  router_laser: "laser",
+  laser: "laser",
+  corte_vinco_digital: "acabamento_equip",
+  corte_vinco_batida: "acabamento_equip",
+  acabamento_editorial: "acabamento_equip",
+  acabamento_enobrecimento: "acabamento_equip",
+  acabamento_embalagem: "acabamento_equip",
+  acabamento_cv: "acabamento_equip",
+  acabamento_textil: "acabamento_equip",
+  acabamento_equip: "acabamento_equip",
+};
+
+const RAW_TO_SUBSTRATE_FAMILY: Record<string, SubstrateFamilyId> = {
+  papel_nacional: "papeis",
+  papel_importado: "papeis",
+  plastico_rigido: "papeis",
+  papeis: "papeis",
+  adesivo_vinil: "bobinas_vinis",
+  lona: "bobinas_vinis",
+  bobina_especial: "bobinas_vinis",
+  bobinas_vinis: "bobinas_vinis",
+  chapa_pvc: "chapas_rigidas",
+  chapa_ps: "chapas_rigidas",
+  chapa_acrilico: "chapas_rigidas",
+  chapas_rigidas: "chapas_rigidas",
+  chapa_acm: "fachadas_metalon",
+  fachada_metal: "fachadas_metalon",
+  fachadas_metalon: "fachadas_metalon",
+  chapa_mdf: "madeiras",
+  madeiras: "madeiras",
+  tecido: "tecidos_outros",
+  tecidos_outros: "tecidos_outros",
+};
+
+export const FINISH_CATEGORY_LABELS: Record<string, string> = {
+  bopp: "Laminação BOPP / Prolan",
+  laminacao_cv: "Laminação Fria CV",
+  verniz_enobrecimento: "Verniz Total / Localizado",
+  foil_hotstamping: "Hot Stamping / Relevo",
+  corte_dobra_vinco: "Corte, Vinco, Refile & Dobra",
+  embalagem_montagem: "Colagem & Montagem Embalagem",
+  encadernacao: "Encadernação & Grampo",
+  ilhos: "Ilhós",
+  ponteira: "Ponteiras",
+  cordao: "Cordão / Alça",
+  acabamento_lona: "Bainha, Solda & Reforço Lona",
+  acabamento_adesivo: "Depilação & Máscara Vinil",
+  instalacao_cv: "Instalação em Campo",
+  fachada_letra: "Fachada ACM & Letras-Caixa",
+  fita_dupla_face: "Fita Dupla Face",
+  parafuso: "Fixação & Parafusos",
+  terceirizado: "Serviços Terceirizados (Externos)",
+  personalizado: "Processo Personalizado",
+};
+
+export function resolveMachineFamily(rawCategoria: string): MachineFamilyId {
+  return RAW_TO_MACHINE_FAMILY[rawCategoria] ?? "acabamento_equip";
+}
+
+export function resolveSubstrateFamily(rawCategoria: string): SubstrateFamilyId {
+  return RAW_TO_SUBSTRATE_FAMILY[rawCategoria] ?? "tecidos_outros";
+}
+
+export function getMachineFamilyMeta(categoria: string): FamilyMeta<MachineFamilyId> {
+  const id = resolveMachineFamily(categoria);
+  return MACHINE_FAMILIES.find((f) => f.id === id) ?? MACHINE_FAMILIES[MACHINE_FAMILIES.length - 1]!;
+}
+
+export function getSubstrateFamilyMeta(categoria: string): FamilyMeta<SubstrateFamilyId> {
+  const id = resolveSubstrateFamily(categoria);
+  return SUBSTRATE_FAMILIES.find((f) => f.id === id) ?? SUBSTRATE_FAMILIES[SUBSTRATE_FAMILIES.length - 1]!;
+}
+
+export function getFinishCategoryLabel(categoria: string): string {
+  return FINISH_CATEGORY_LABELS[categoria] ?? categoria;
+}
+
+export function calcularDepreciacaoHora(
+  valorEquipamento: number,
+  valorResidual: number,
+  vidaUtilMeses: number,
+  horasMesReferencia: number
+): number {
+  const denom = Math.max(1, vidaUtilMeses) * Math.max(1, horasMesReferencia);
+  const depreciavel = Math.max(0, valorEquipamento - valorResidual);
+  return Math.round((depreciavel / denom) * 100) / 100;
+}
+
+export function mapPresetToMachinePayload(raw: Record<string, unknown>) {
+  const fmtMax = Array.isArray(raw.formato_max_mm) ? raw.formato_max_mm : [330, 488];
+  const fmtMin = Array.isArray(raw.formato_min_mm) ? raw.formato_min_mm : [0, 0];
+  const familia = resolveMachineFamily(String(raw.categoria ?? ""));
+  const feedRaw = String(raw.tipo_alimentacao ?? "folha_plana");
+  const tipoAlimentacao: "folha_plana" | "bobina_rolo" | "mesa_rigida" | "corte_cnc" =
+    feedRaw === "bobina_rolo" || feedRaw === "mesa_rigida" || feedRaw === "corte_cnc"
+      ? feedRaw
+      : feedRaw === "hibrida_rolo_chapa"
+        ? "mesa_rigida"
+        : "folha_plana";
+
+  const rawCat = String(raw.categoria ?? "");
+  const rawNameLower = String(raw.nome ?? "").toLowerCase();
+  const paramsSpec: Record<string, unknown> = {
+    categoria_original: rawCat || familia,
+  };
+  if (Array.isArray(raw.formato_banner_mm)) paramsSpec.formato_banner_mm = raw.formato_banner_mm;
+  if (raw.gramatura_min_g !== undefined) paramsSpec.gramatura_min_g = raw.gramatura_min_g;
+  if (raw.gramatura_max_g !== undefined) paramsSpec.gramatura_max_g = raw.gramatura_max_g;
+  if (raw.espessura_max_mm !== undefined) paramsSpec.espessura_max_mm = raw.espessura_max_mm;
+  if (raw.altura_pilha_mm !== undefined) paramsSpec.altura_pilha_mm = raw.altura_pilha_mm;
+  if (raw.sensor_optico !== undefined) paramsSpec.sensor_optico = raw.sensor_optico;
+  if (raw.exige_matriz_faca !== undefined) paramsSpec.exige_matriz_faca = raw.exige_matriz_faca;
+
+  if (familia === "grande_formato") {
+    if (rawCat === "flatbed_uv" || rawCat === "plotter_uv_rolo") paramsSpec.tipo_tinta = "UV LED";
+    else if (rawCat === "plotter_latex") paramsSpec.tipo_tinta = "Látex Base Água";
+    else if (rawCat === "plotter_solvente") paramsSpec.tipo_tinta = "Solvente Pesado";
+    else if (rawCat === "plotter_sublimatica") paramsSpec.tipo_tinta = "Sublimação";
+    else if (rawCat === "dtf_textil") paramsSpec.tipo_tinta = "DTF Têxtil";
+    else if (rawCat === "dtf_uv") paramsSpec.tipo_tinta = "DTF UV";
+    else paramsSpec.tipo_tinta = "Eco-Solvente";
+    paramsSpec.recorte_integrado = rawNameLower.includes("cjv") || rawNameLower.includes("print") || rawNameLower.includes("recorte");
+  } else if (familia === "laser") {
+    paramsSpec.tipo_laser = rawNameLower.includes("fibra") ? "Fibra" : rawNameLower.includes("galvo") ? "UV Galvo" : "CO2";
+  } else if (familia === "acabamento_equip") {
+    const subtipoMap: Record<string, string> = {
+      corte_vinco_digital: "Corte e Vinco Digital",
+      corte_vinco_batida: "Corte e Vinco Batida (Faca)",
+      acabamento_editorial: "Acabamento Editorial",
+      acabamento_enobrecimento: "Enobrecimento / Verniz",
+      acabamento_embalagem: "Embalagem / Coladeira",
+      acabamento_cv: "Acabamento CV / Solda / Ilhós",
+      acabamento_textil: "Prensa / Acabamento Têxtil",
+    };
+    paramsSpec.subtipo_equipamento = subtipoMap[rawCat] ?? "Acabamento";
+  }
+
+  const rkwEst = Number(raw.custo_hora_rkw_est ?? 80);
+  const depEst = Number(raw.depreciacao_hora_est ?? 0);
+
+  return {
+    preset_origem_codigo: typeof raw.codigo === "string" ? raw.codigo : null,
+    rkw_centro_custo_id: null as string | null,
+    nome: String(raw.nome ?? "Nova Máquina"),
+    fabricante: "",
+    modelo: "",
+    categoria: familia,
+    tipo_alimentacao: tipoAlimentacao,
+    formato_max_w_mm: Number(fmtMax[0] ?? 0),
+    formato_max_h_mm: Number(fmtMax[1] ?? 0),
+    formato_min_w_mm: Number(fmtMin[0] ?? 0),
+    formato_min_h_mm: Number(fmtMin[1] ?? 0),
+    pinca_mm: Number(raw.pinca_mm ?? 0),
+    contrapinca_mm: Number(raw.contrapinca_mm ?? 0),
+    margem_lateral_mm: Number(raw.margem_lateral_mm ?? 0),
+    kerf_mm: Number(raw.kerf_mm ?? 0),
+    cores_suportadas_json: Array.isArray(raw.cores) ? raw.cores.map(String) : [],
+    modos_impressao_json: Array.isArray(raw.modos_impressao) ? raw.modos_impressao.map(String) : [],
+    tempo_acerto_min: Number(raw.tempo_acerto_min ?? 10),
+    perda_acerto_fixa: Number(raw.perda_acerto_fixa ?? 0),
+    perda_variavel_pct: Number(raw.perda_variavel_pct ?? 2),
+    velocidade_nominal: Number(raw.velocidade_nominal ?? 1000),
+    unidade_velocidade: String(raw.unidade_velocidade ?? "fls/h"),
+    fator_eficiencia: 0.85,
+    consumo_kwh: Number(raw.consumo_kwh ?? 2.2),
+    valor_equipamento: Math.round(depEst * 60 * 160 * 1.1),
+    valor_residual: Math.round(depEst * 60 * 160 * 0.1),
+    vida_util_meses: 60,
+    horas_mes_referencia: 160,
+    depreciacao_hora: depEst,
+    custo_hora_rkw_manual: rkwEst,
+    custo_hora_rkw_efetivo: rkwEst,
+    custo_insumo_json:
+      typeof raw.custo_insumo_est === "object" && raw.custo_insumo_est !== null
+        ? (raw.custo_insumo_est as Record<string, unknown>)
+        : {},
+    parametros_especificos_json: paramsSpec,
+    ativo: true,
+  };
+}
+
+export function mapPresetToSubstratePayload(raw: Record<string, unknown>) {
+  const familia = resolveSubstrateFamily(String(raw.categoria ?? ""));
+  const fmtTipoRaw = String(raw.formato_tipo ?? "folha");
+  const formatoTipo: "folha" | "chapa" | "bobina" =
+    fmtTipoRaw === "chapa" || fmtTipoRaw === "bobina" ? fmtTipoRaw : "folha";
+  const unidadeCompra = String(
+    raw.unidade_compra ?? (formatoTipo === "bobina" ? "rolo" : formatoTipo === "chapa" ? "chapa" : "folha")
+  );
+  const unidadeConsumo = formatoTipo === "bobina" ? "m2" : formatoTipo === "chapa" ? "chapa" : "folha";
+
+  const wMm = Number(raw.largura_mm ?? 660);
+  const hMm = Number(raw.altura_mm ?? 0);
+  let fatorConversao = 1;
+  if (formatoTipo === "bobina" && unidadeCompra === "rolo" && wMm > 0 && hMm > 0) {
+    fatorConversao = Math.round((wMm / 1000) * (hMm / 1000) * 100) / 100 || 1;
+  }
+
+  return {
+    preset_origem_codigo: typeof raw.codigo === "string" ? raw.codigo : null,
+    nome: String(raw.nome ?? "Novo Substrato"),
+    categoria: familia,
+    origem: String(raw.categoria ?? "").includes("importado") ? "Importado" : "Nacional",
+    formato_tipo: formatoTipo,
+    largura_mm: wMm,
+    altura_mm: hMm,
+    gramatura_g: Number(raw.gramatura_g ?? 0),
+    espessura_mm: Number(raw.espessura_mm ?? 0),
+    peso_kg: Number(raw.peso_kg ?? 0),
+    sentido_fibra: (formatoTipo === "folha" ? "longa" : "livre") as "longa" | "curta" | "livre",
+    unidade_compra: unidadeCompra,
+    unidade_consumo: unidadeConsumo,
+    fator_conversao: fatorConversao,
+    custo_unitario: Number(raw.custo_unitario_est ?? 0),
+    perda_tecnica_pct: formatoTipo === "bobina" ? 5 : 2,
+    estoque_atual: 0,
+    estoque_minimo: 0,
+    aceita_retalho_util: formatoTipo !== "bobina",
+    retalho_min_w_mm: formatoTipo === "chapa" ? 300 : 150,
+    retalho_min_h_mm: formatoTipo === "chapa" ? 300 : 210,
+    regras_calculo_json: {
+      categoria_original: raw.categoria ?? familia,
+      permite_bandeja_acm: String(raw.categoria ?? "") === "chapa_acm",
+    },
+    ativo: true,
+  };
+}
+
+export function mapPresetToFinishPayload(raw: Record<string, unknown>) {
+  const tipoApp = String(raw.tipo_aplicacao ?? "grafico");
+  const escalaRaw = String(raw.escala_tiragem ?? "ambas");
+  const escalaTiragem: "pequena" | "grande" | "ambas" =
+    escalaRaw === "pequena" || escalaRaw === "grande" ? escalaRaw : "ambas";
+  return {
+    preset_origem_codigo: typeof raw.codigo === "string" ? raw.codigo : null,
+    maquina_id: null as string | null,
+    formula_id: null as string | null,
+    nome: String(raw.nome ?? "Novo Acabamento"),
+    categoria: String(raw.categoria ?? "personalizado"),
+    tipo_aplicacao: tipoApp === "comunicacao_visual" ? "comunicacao_visual" : "grafico",
+    escala_tiragem: escalaTiragem,
+    unidade_calculo: String(raw.unidade_calculo ?? "m2"),
+    custo_insumo_unitario: Number(raw.custo_insumo_unitario_est ?? 0),
+    tempo_setup_min: Number(raw.setup_min ?? 10),
+    velocidade_hora: Number(raw.velocidade_hora ?? 500),
+    custo_hora_rkw: Number(raw.custo_hora_rkw_est ?? 45),
+    quebra_variavel_pct: 2,
+    parametros_json: {},
+    ativo: true,
+  };
+}

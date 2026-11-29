@@ -34,6 +34,12 @@ import {
   validaCamposExigidos,
 } from "@/lib/leads/campos-exigidos";
 import { traduzir } from "@/lib/i18n/dicionario";
+import { logger } from "@/lib/logger";
+import { RepoError } from "@/lib/metrikgraf/cadastros/repo";
+import {
+  tratarPerdaNegocioGrafica,
+  validarTravaEtapaGrafica,
+} from "@/lib/metrikgraf/integracao/travasFunil";
 
 export const dynamic = "force-dynamic";
 
@@ -86,7 +92,7 @@ export async function POST(
   // REABRIRIA um negócio encerrado (issue #1538).
   const { data: stage, error: stageErr } = await supabase
     .from("crm_stages")
-    .select("id, pipeline_id, name, is_lost, is_won")
+    .select("id, pipeline_id, name, slug, is_lost, is_won")
     .eq("id", input.stage_id)
     .maybeSingle();
 
@@ -149,6 +155,28 @@ export async function POST(
   // ganho e da perda (#917) SEGUEM valendo: elas decidem sobre VALORES que a
   // escrita traz, não sobre a entrada em si.
   const mesmaEtapa = input.stage_id === lead.stage_id;
+
+  if (!mesmaEtapa) {
+    try {
+      const travaGrafica = await validarTravaEtapaGrafica(
+        supabase,
+        lead.organization_id,
+        leadId,
+        stage as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
+      );
+      if (!travaGrafica.ok) {
+        return fail(travaGrafica.code, t(travaGrafica.message), 422, {
+          requestId,
+          details: { lead_id: leadId, stage_id: stage.id },
+        });
+      }
+    } catch (err) {
+      if (err instanceof ApiError || err instanceof RepoError) {
+        return fail(err.code, err.message, err.status, { requestId });
+      }
+      throw err;
+    }
+  }
 
   // ── OS CAMPOS OBRIGATÓRIOS (issue #1536) ────────────────────────────────────
   //
@@ -317,6 +345,18 @@ export async function POST(
     .maybeSingle();
 
   const finalLead = fresh ?? lead;
+
+  if (stage.is_lost && (lead as { status?: string }).status !== "lost") {
+    try {
+      await tratarPerdaNegocioGrafica(supabase, lead.organization_id, leadId);
+    } catch (erro) {
+      logger.warn("leads/[id]/move: falha ao sincronizar perda com orçamento/O.S.", {
+        organizationId: lead.organization_id,
+        leadId,
+        erro: erro instanceof Error ? erro.message : String(erro),
+      });
+    }
+  }
 
   // Emit domain event (fire-and-forget; trigger NEVER does HTTP — workers do).
   await supabase

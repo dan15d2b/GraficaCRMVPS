@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logger } from "@/lib/logger";
+import { validarTravaEtapaGrafica } from "@/lib/metrikgraf/integracao/travasFunil";
 import { sendMessageHandler } from "@/app/api/v1/messages/_handler";
 import type {
   ArteProva,
@@ -64,7 +65,7 @@ export async function moverLeadParaProducao(
     // Buscar etapas do funil
     const { data: stages } = await supabase
       .from("crm_stages")
-      .select("id, name, is_won, is_lost")
+      .select("id, name, slug, is_won, is_lost")
       .eq("pipeline_id", lead.pipeline_id)
       .eq("organization_id", input.organizationId);
 
@@ -89,6 +90,29 @@ export async function moverLeadParaProducao(
 
     if (!etapaProducao || etapaProducao.id === lead.stage_id) {
       return { movido: false, etapaNome: etapaProducao?.name };
+    }
+
+    const trava = await validarTravaEtapaGrafica(
+      supabase,
+      input.organizationId,
+      lead.id,
+      etapaProducao as {
+        id?: string;
+        name?: string | null;
+        slug?: string | null;
+        is_won?: boolean;
+        is_lost?: boolean;
+      },
+    );
+    if (!trava.ok) {
+      logger.warn("[provas] movimento para Produção bloqueado por trava MetrikGraf", {
+        organizationId: input.organizationId,
+        leadId: lead.id,
+        stageId: etapaProducao.id,
+        stageName: etapaProducao.name,
+        code: trava.code,
+      });
+      return { movido: false, etapaNome: etapaProducao.name };
     }
 
     // Atualizar etapa do lead
@@ -164,7 +188,7 @@ export async function criarProvaDigital(
 
   // 1. Resolver contact_id e lead_id a partir da conversa se não vierem
   let contactId = input.contactId;
-  let conversationId = input.conversationId;
+  const conversationId = input.conversationId;
 
   if (!contactId && conversationId) {
     const { data: conv } = await admin

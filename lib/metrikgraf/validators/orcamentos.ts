@@ -1,0 +1,365 @@
+import { z } from "zod";
+import { onlyDigits, formatCpfCnpj, formatTelefoneBR } from "./comercial";
+
+export const OrcamentoStatusEnum = z.enum([
+  "rascunho",
+  "enviado",
+  "aprovado",
+  "recusado",
+  "convertido_os",
+]);
+export type OrcamentoStatus = z.infer<typeof OrcamentoStatusEnum>;
+
+export const FormaPagamentoOrcamentoEnum = z.enum([
+  "Dinheiro",
+  "Pix",
+  "CartaoDebito",
+  "CartaoCredito",
+  "BoletoPJ",
+]);
+export type FormaPagamentoOrcamento = z.infer<typeof FormaPagamentoOrcamentoEnum>;
+
+export const CondicaoPagamentoEnum = z.enum([
+  "a_vista",
+  "sinal_50_50",
+  "faturado",
+  "entrada_personalizada",
+  "parcelado",
+]);
+export type CondicaoPagamentoTipo = z.infer<typeof CondicaoPagamentoEnum>;
+
+export const DensidadeCorSchema = z.enum(["Traco", "Media", "Pesada", "Chapado"]);
+
+export const ChapaAcmConfigSchema = z.object({
+  tipoServico: z.enum(["chapa_plana", "bandeja_acm", "totem_3d"]).default("chapa_plana"),
+  fatiamentoModo: z.enum(["automatico", "manual"]).default("automatico"),
+  colunasManuais: z.number().int().min(1).max(30).default(1),
+  linhasManuais: z.number().int().min(1).max(30).default(1),
+  dobraUniforme: z.boolean().default(true),
+  dobraSuperiorCm: z.number().finite().min(0).max(50).default(0),
+  dobraInferiorCm: z.number().finite().min(0).max(50).default(0),
+  dobraEsquerdaCm: z.number().finite().min(0).max(50).default(0),
+  dobraDireitaCm: z.number().finite().min(0).max(50).default(0),
+  retornoDobraCm: z.number().finite().min(0).max(30).default(0),
+  juntaDilatacaoCm: z.number().finite().min(0).max(20).default(0),
+  profundidadeTotemCm: z.number().finite().min(1).max(200).default(25),
+  facesTotem: z.union([z.literal(1), z.literal(2)]).default(2),
+  diametroFresaMm: z.number().finite().min(1).max(25).default(6),
+  distanciaEntrePecasMm: z.number().finite().min(0).max(100).default(10),
+  margemBordaChapaMm: z.number().finite().min(0).max(100).default(15),
+});
+
+export const EstruturaMetalonConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  perfilLarguraMm: z.number().finite().min(10).max(200).default(20),
+  perfilAlturaMm: z.number().finite().min(10).max(200).default(20),
+  profundidadeCm: z.number().finite().min(0).max(300).default(0),
+  espacamentoVerticalMaxCm: z.number().finite().min(10).max(300).default(100),
+  montantesOverride: z.number().int().min(0).max(100).nullable().optional().default(null),
+  custoPorBarra: z.number().finite().min(0).default(54),
+  pesoPorMetroKg: z.number().finite().min(0).default(1.03),
+  recuoPerimetralCm: z.number().finite().min(0).max(100).optional().default(0),
+});
+
+export const OrcamentoPlanoDraftSchema = z.object({
+  id: z.string().min(1),
+  nome: z.string().trim().min(1, "Nome do plano é obrigatório").max(160),
+  substratoPerfilKey: z.string().trim().max(120).nullable().optional().default(null),
+  substratoEspecificacao: z.string().trim().max(80).nullable().optional().default(null),
+  substratoFormatoModo: z.enum(["auto_melhor", "especifico"]).optional().default("auto_melhor"),
+  substratoCodigo: z.string().trim().max(120).nullable().default(null),
+  substratoNome: z.string().trim().max(180).nullable().default(null),
+  maquinaCodigo: z.string().trim().max(120).nullable().default(null),
+  maquinaNome: z.string().trim().max(180).nullable().default(null),
+  larguraCm: z.number().finite().positive("Largura deve ser > 0").max(5000).default(21),
+  alturaCm: z.number().finite().positive("Altura deve ser > 0").max(5000).default(29.7),
+  paginasOuVias: z.number().int().min(1).max(1000).default(1),
+  ehPaginado: z.boolean().default(false),
+  cores: z.string().trim().max(40).default("4x4"),
+  densidade: DensidadeCorSchema.default("Media"),
+  cutMode: z.enum(["auto", "manual"]).default("auto"),
+  manualCutParts: z.number().int().min(1).max(64).default(2),
+  manualCutWCm: z.number().finite().min(5).max(500).default(33),
+  manualCutHCm: z.number().finite().min(5).max(500).default(48),
+  rotatedManual: z.boolean().default(false),
+  montagemManualOverride: z.number().int().min(1).max(500).nullable().default(null),
+  horasMaquinaOverride: z.number().finite().min(0.01).max(1000).nullable().default(null),
+  custoUnitarioSubstratoOverride: z.number().finite().min(0).nullable().default(null),
+  custoHoraRkwOverride: z.number().finite().min(0).nullable().default(null),
+  chapaConfig: ChapaAcmConfigSchema.optional(),
+  metalonConfig: EstruturaMetalonConfigSchema.optional(),
+});
+export type OrcamentoPlanoDraft = z.infer<typeof OrcamentoPlanoDraftSchema>;
+
+export const OrcamentoAcabamentoDraftSchema = z.object({
+  id: z.string().min(1),
+  acabamentoCodigo: z.string().trim().max(120).nullable().default(null),
+  nome: z.string().trim().min(2).max(180),
+  categoria: z.string().trim().max(80).default("personalizado"),
+  unidadeCalculo: z.string().trim().max(40).default("unidade"),
+  checked: z.boolean().default(true),
+  custoInsumoAuto: z.number().finite().min(0).default(0),
+  custoHoraRkwAuto: z.number().finite().min(0).default(0),
+  tempoSetupMinAuto: z.number().finite().min(0).default(0),
+  velocidadeHoraAuto: z.number().finite().min(0).default(100),
+  custoManualOverride: z.number().finite().min(0).nullable().default(null),
+  fornecedorObs: z.string().trim().max(240).optional().default(""),
+});
+export type OrcamentoAcabamentoDraft = z.infer<typeof OrcamentoAcabamentoDraftSchema>;
+
+export const OrcamentoInsumoAvulsoSchema = z.object({
+  id: z.string().min(1),
+  nome: z.string().trim().min(1, "Descrição do insumo é obrigatória").max(160),
+  quantidade: z.number().finite().min(0).default(1),
+  unidade: z.string().trim().max(30).default("un"),
+  custoUnitario: z.number().finite().min(0).default(0),
+});
+export type OrcamentoInsumoAvulso = z.infer<typeof OrcamentoInsumoAvulsoSchema>;
+
+export const OrcamentoInstalacaoDraftSchema = z.object({
+  ativo: z.boolean().default(false),
+  equipeDescricao: z.string().trim().max(160).default("Equipe Técnica Padrão"),
+  horasCampo: z.number().finite().min(0).default(0),
+  valorHoraEquipe: z.number().finite().min(0).default(145),
+  deslocamentoKm: z.number().finite().min(0).default(0),
+  valorKm: z.number().finite().min(0).default(2.5),
+  custoInfraEstrutura: z.number().finite().min(0).default(0),
+  adicionalNoturnoShopping: z.boolean().default(false),
+});
+export type OrcamentoInstalacaoDraft = z.infer<typeof OrcamentoInstalacaoDraftSchema>;
+
+export const OrcamentoMatrizDraftSchema = z.object({
+  ativo: z.boolean().default(false),
+  descricao: z.string().trim().max(160).default("Faca Especial / Matriz CNC"),
+  reaproveitar: z.boolean().default(false),
+  custoConfeccao: z.number().finite().min(0).default(180),
+});
+export type OrcamentoMatrizDraft = z.infer<typeof OrcamentoMatrizDraftSchema>;
+
+export const OrcamentoItemDraftSchema = z.object({
+  id: z.string().min(1),
+  tipoOrcamentoId: z.string().trim().max(120).nullable().default(null),
+  tipoOrcamentoNome: z.string().trim().max(160).default("Item Personalizado"),
+  tituloServico: z.string().trim().min(2, "Título do serviço é obrigatório").max(220),
+  quantidade: z.number().finite().positive("Quantidade deve ser > 0").max(10_000_000).default(100),
+  unidadeComercial: z.string().trim().min(1).max(20).default("Un"),
+  prazoDiasUteis: z.number().int().min(1).max(365).default(4),
+  sangriaMm: z.number().finite().min(0).max(150).default(3),
+  travaFibra: z.boolean().default(false),
+  margemTipoPct: z.number().finite().min(0).max(95).nullable().default(null),
+  impostosTipoPct: z.number().finite().min(0).max(95).nullable().default(null),
+  planos: z.array(OrcamentoPlanoDraftSchema).min(1, "Inclua ao menos 1 plano no item"),
+  acabamentos: z.array(OrcamentoAcabamentoDraftSchema).default([]),
+  insumosAvulsos: z.array(OrcamentoInsumoAvulsoSchema).default([]),
+  instalacao: OrcamentoInstalacaoDraftSchema.default({
+    ativo: false,
+    equipeDescricao: "Equipe Técnica Padrão",
+    horasCampo: 0,
+    valorHoraEquipe: 145,
+    deslocamentoKm: 0,
+    valorKm: 2.5,
+    custoInfraEstrutura: 0,
+    adicionalNoturnoShopping: false,
+  }),
+  matriz: OrcamentoMatrizDraftSchema.default({
+    ativo: false,
+    descricao: "Faca Especial / Matriz CNC",
+    reaproveitar: false,
+    custoConfeccao: 180,
+  }),
+  observacoesComerciais: z.string().trim().max(1000).optional().default(""),
+  instrucoesTecnicasInternas: z.string().trim().max(1000).optional().default(""),
+});
+export type OrcamentoItemDraft = z.infer<typeof OrcamentoItemDraftSchema>;
+
+export const ClienteSnapshotSchema = z.object({
+  clienteId: z.string().trim().max(120).nullable().optional().default(null),
+  tipoPessoa: z.enum(["PF", "PJ"]).default("PJ"),
+  grupoCliente: z.enum(["empresa", "governo", "cliente_final"]).default("empresa"),
+  nomeRazao: z.string().trim().min(2, "Nome do cliente é obrigatório (mín. 2 caracteres)").max(180),
+  nomeFantasia: z.string().trim().max(180).nullable().optional().default(null),
+  cpfCnpj: z
+    .string()
+    .trim()
+    .max(30)
+    .nullable()
+    .optional()
+    .default(null)
+    .transform((v) => (v && onlyDigits(v).length > 0 ? formatCpfCnpj(v) : null)),
+  inscricaoEstadual: z.string().trim().max(60).nullable().optional().default(null),
+  inscricaoMunicipal: z.string().trim().max(60).nullable().optional().default(null),
+  telefoneEmpresa: z
+    .string()
+    .trim()
+    .max(40)
+    .nullable()
+    .optional()
+    .default(null)
+    .transform((v) => (v && onlyDigits(v).length > 0 ? formatTelefoneBR(v) : null)),
+  solicitanteNome: z.string().trim().max(160).nullable().optional().default(null),
+  telefoneSolicitante: z
+    .string()
+    .trim()
+    .max(40)
+    .nullable()
+    .optional()
+    .default("")
+    .transform((v) => {
+      if (!v) return "";
+      return onlyDigits(v).length >= 8 ? formatTelefoneBR(v) : v.trim();
+    }),
+  email: z
+    .string()
+    .trim()
+    .max(180)
+    .nullable()
+    .optional()
+    .default(null)
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  enderecoCompleto: z.string().trim().max(400).nullable().optional().default(null),
+});
+export type ClienteSnapshot = z.infer<typeof ClienteSnapshotSchema>;
+
+export const OrcamentoPayloadSchema = z.object({
+  contactId: z.string().uuid().nullable().optional(),
+  leadId: z.string().uuid().nullable().optional(),
+  conversationId: z.string().uuid().nullable().optional(),
+  proposalId: z.string().uuid().nullable().optional(),
+  status: OrcamentoStatusEnum.default("rascunho"),
+  validadeDias: z.number().int().min(1).max(365).default(30),
+  vendedorNome: z.string().trim().min(2).max(120).default("Atendimento Comercial"),
+  cliente: ClienteSnapshotSchema,
+  formaPagamento: FormaPagamentoOrcamentoEnum.default("Pix"),
+  condicaoPagamento: CondicaoPagamentoEnum.optional().default("a_vista"),
+  entradaPct: z.number().finite().min(0).max(100).optional().default(0),
+  prazoFaturamentoDias: z.number().int().min(1).max(180).optional().default(30),
+  parcelasCredito: z.number().int().min(1).max(12).default(1),
+  condicaoPagamentoTexto: z
+    .string()
+    .trim()
+    .max(200)
+    .default("PIX — À Vista"),
+  margemOverridePct: z.number().finite().min(-50).max(95).nullable().default(null),
+  impostosOverridePct: z.number().finite().min(0).max(90).nullable().default(null),
+  totalManualOverride: z.number().finite().min(0).nullable().default(null),
+  observacoesComerciais: z.string().trim().max(2000).optional().default(""),
+  instrucoesTecnicasInternas: z.string().trim().max(2000).optional().default(""),
+  itens: z.array(OrcamentoItemDraftSchema).min(1, "O orçamento deve conter pelo menos 1 item"),
+  custoTotalCalculado: z.number().finite().min(0).optional().default(0),
+  valorTotalCalculado: z.number().finite().min(0).optional().default(0),
+  lucroLiquidoCalculado: z.number().finite().min(-1000000).optional().default(0),
+  overridesDetectados: z
+    .array(
+      z.object({
+        escopo: z.string(),
+        campo: z.string(),
+        valorAutomatico: z.string(),
+        valorManual: z.string(),
+      })
+    )
+    .optional()
+    .default([]),
+  incrementRevisao: z.boolean().optional().default(false),
+});
+export type OrcamentoPayload = z.infer<typeof OrcamentoPayloadSchema>;
+
+/**
+ * Schema flexível para entrada da API de criação/edição de orçamento.
+ * Suporta tanto o formato completo `{ cliente: { nomeRazao, ... }, itens }`
+ * quanto cliente avulso digitável direto `{ cliente_nome, contact_id, cliente_telefone, cliente_documento, cliente_email, itens }`.
+ */
+export const OrcamentoCreateInputSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  const existingCliente =
+    obj.cliente && typeof obj.cliente === "object" && !Array.isArray(obj.cliente)
+      ? (obj.cliente as Record<string, unknown>)
+      : {};
+
+  const hasClienteNomeFlat = "cliente_nome" in obj;
+  const hasAnyFlatCliente =
+    hasClienteNomeFlat ||
+    "cliente_telefone" in obj ||
+    "cliente_documento" in obj ||
+    "cliente_email" in obj ||
+    "contact_id" in obj;
+
+  const hasObjContactId = obj.contactId !== undefined;
+  const hasSnakeContactId = obj.contact_id !== undefined;
+  const hasClienteId = existingCliente.clienteId !== undefined;
+
+  const clienteId = hasObjContactId
+    ? obj.contactId
+    : hasSnakeContactId
+      ? obj.contact_id
+      : hasClienteId
+        ? existingCliente.clienteId
+        : undefined;
+
+  const clienteMerged =
+    hasAnyFlatCliente || !obj.cliente
+      ? {
+          ...existingCliente,
+          ...(clienteId !== undefined ? { clienteId } : {}),
+          ...(hasClienteNomeFlat ? { nomeRazao: obj.cliente_nome } : {}),
+          ...("cliente_telefone" in obj ? { telefoneSolicitante: obj.cliente_telefone ?? "" } : {}),
+          ...("cliente_documento" in obj ? { cpfCnpj: obj.cliente_documento ?? null } : {}),
+          ...("cliente_email" in obj ? { email: obj.cliente_email ?? null } : {}),
+        }
+      : existingCliente;
+
+  const contactIdVal = hasObjContactId
+    ? obj.contactId
+    : hasSnakeContactId
+      ? obj.contact_id
+      : hasClienteId
+        ? typeof existingCliente.clienteId === "string" && existingCliente.clienteId.trim().length > 0
+          ? existingCliente.clienteId
+          : null
+        : undefined;
+
+  const leadIdVal =
+    obj.leadId !== undefined ? obj.leadId : obj.lead_id !== undefined ? obj.lead_id : undefined;
+  const conversationIdVal =
+    obj.conversationId !== undefined
+      ? obj.conversationId
+      : obj.conversation_id !== undefined
+        ? obj.conversation_id
+        : undefined;
+  const proposalIdVal =
+    obj.proposalId !== undefined
+      ? obj.proposalId
+      : obj.proposal_id !== undefined
+        ? obj.proposal_id
+        : undefined;
+
+  return {
+    ...obj,
+    contactId: contactIdVal,
+    leadId: leadIdVal,
+    conversationId: conversationIdVal,
+    proposalId: proposalIdVal,
+    validadeDias: obj.validadeDias ?? obj.validade_dias ?? 30,
+    vendedorNome: obj.vendedorNome ?? obj.vendedor_nome ?? "Atendimento Comercial",
+    formaPagamento: obj.formaPagamento ?? obj.forma_pagamento ?? "Pix",
+    condicaoPagamento: obj.condicaoPagamento ?? obj.condicao_pagamento ?? "a_vista",
+    parcelasCredito: obj.parcelasCredito ?? obj.parcelas_credito ?? 1,
+    condicaoPagamentoTexto:
+      obj.condicaoPagamentoTexto ?? obj.condicao_pagamento_texto ?? "PIX — À Vista",
+    margemOverridePct:
+      obj.margemOverridePct !== undefined ? obj.margemOverridePct : (obj.margem_override_pct ?? null),
+    impostosOverridePct:
+      obj.impostosOverridePct !== undefined
+        ? obj.impostosOverridePct
+        : (obj.impostos_override_pct ?? null),
+    totalManualOverride:
+      obj.totalManualOverride !== undefined
+        ? obj.totalManualOverride
+        : (obj.total_manual_override ?? null),
+    observacoesComerciais:
+      obj.observacoesComerciais ?? obj.observacoes_comerciais ?? "",
+    instrucoesTecnicasInternas:
+      obj.instrucoesTecnicasInternas ?? obj.instrucoes_tecnicas_internas ?? "",
+    cliente: clienteMerged,
+  };
+}, OrcamentoPayloadSchema);

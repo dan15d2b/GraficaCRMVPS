@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { useT } from "@/hooks/i18n/useT";
 import {
   DropdownMenu,
@@ -23,7 +24,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { DotsThree, PencilSimple, Users } from "@/lib/ui/icons";
+import { Calculator, DotsThree, PencilSimple, Users } from "@/lib/ui/icons";
 import { useWinLead, useEditLead } from "@/hooks/kanban/useUpdateLead";
 import { useBulkAction } from "@/hooks/kanban/useBulkAction";
 import { usePropostaEnviadaDoLead } from "@/hooks/kanban/usePropostaEnviadaDoLead";
@@ -67,6 +68,9 @@ export function KanbanCardActions({ lead, pipelineId, etapas, onMoverPara }: Kan
   // A rota já devolve só agente ativo e não arquivado — é o picker.
   const { data: agents } = useAssignableAgents(canAssign);
   const destinos = etapas?.filter((e) => e.id !== lead.stage_id) ?? [];
+  const orcParams = new URLSearchParams({ leadId: lead.id });
+  if (lead.contact_id) orcParams.set("contactId", lead.contact_id);
+  const novoOrcamentoHref = `/app/orcamentos?${orcParams.toString()}`;
 
   const reassignToUser = (ownerUserId: string | null) => {
     if (ownerUserId === lead.owner_user_id) return;
@@ -132,6 +136,11 @@ export function KanbanCardActions({ lead, pipelineId, etapas, onMoverPara }: Kan
             }}
           >
             <PencilSimple size={14} className="mr-2" /> {t("Editar")}
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link href={novoOrcamentoHref}>
+              <Calculator size={14} className="mr-2" /> {t("Novo orçamento")}
+            </Link>
           </DropdownMenuItem>
           {canAssign && (
             <DropdownMenuSub>

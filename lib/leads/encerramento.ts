@@ -38,6 +38,8 @@ import {
   razaoDaPerdaNaTimeline,
   recusaDeMotivoDaPerdaPeloBanco,
 } from "@/lib/leads/motivo-da-perda";
+import { logger } from "@/lib/logger";
+import { tratarPerdaNegocioGrafica } from "@/lib/metrikgraf/integracao/travasFunil";
 
 /** Como a demanda terminou. Não há terceira: encerrar é ganhar ou perder. */
 export type DesfechoDaDemanda = "won" | "lost";
@@ -287,6 +289,18 @@ export async function encerraDemanda(
     .eq("organization_id", ctx.organization_id)
     .maybeSingle();
   const finalLead = (fresh ?? lead) as Record<string, unknown>;
+
+  if (input.desfecho === "lost") {
+    try {
+      await tratarPerdaNegocioGrafica(supabase, ctx.organization_id, input.leadId);
+    } catch (erro) {
+      logger.warn("encerramento: falha ao sincronizar perda com orçamento/O.S.", {
+        organizationId: ctx.organization_id,
+        leadId: input.leadId,
+        erro: erro instanceof Error ? erro.message : String(erro),
+      });
+    }
+  }
 
   // `fn_crm_lead_close_on_stage` atualiza o status e o trigger de eventos grava
   // lead.won/lead.lost no event_log. Não emitir novamente via emit_event aqui:

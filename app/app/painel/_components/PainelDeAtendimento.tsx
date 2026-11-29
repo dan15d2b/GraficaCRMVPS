@@ -7,6 +7,7 @@ import { useAutomaticoAtivo } from "@/hooks/ai/useAutomaticoAtivo";
 import { useT } from "@/hooks/i18n/useT";
 import { useAuth } from "@/hooks/auth/AuthProvider";
 import { channelLabel, useChannelSessions } from "@/hooks/channels/useChannelSessions";
+import { PainelGraficaCards } from "@/components/metrikgraf/dashboard/PainelGraficaCards";
 import { apiClient } from "@/lib/api/client";
 import { rotuloDoContato, type ContatoNomeavel } from "@/lib/contacts/rotulo-do-contato";
 import { automaticoNoComando, consultasDoPainel, haQuantoTempo, montarColunas, type ConversaDoPainel } from "@/lib/inbox/painel-de-atendimento";
@@ -152,6 +153,7 @@ export function PainelDeAtendimento() {
           </Link>
         )}
       </header>
+      <PainelGraficaCards orgId={orgId} />
       {(abertas.isError || fila.isError || encerradas.isError) && (
         <p className="text-sm text-red-500">{t("Não deu para carregar as conversas agora.")}</p>
       )}

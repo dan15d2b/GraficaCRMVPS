@@ -137,12 +137,7 @@ export function SignupForm({
                 : "Dados inválidos. Confira os campos.",
           ),
         );
-      } else if (res.error === "conta_ja_existe" && convite) {
-        // Ramo próprio porque o `else` mandava "Tente novamente" — e tentar de
-        // novo nunca funciona quando a conta já existe. Em vez da mensagem,
-        // a SAÍDA: entrar levando o convite pendurado, para cair no aceite e
-        // não na tela inicial (que, para quem foi revogado, é a tela de acesso
-        // revogado, com um botão Sair e mais nada).
+      } else if (res.error === "conta_ja_existe") {
         setContaExistente(true);
       } else if (res.error === "somente_convite") {
         // Ramo próprio porque o `else` diria "Tente novamente", e aqui tentar
@@ -168,16 +163,20 @@ export function SignupForm({
     });
   };
 
-  if (contaExistente && convite) {
-    const destino = `/login?next=${encodeURIComponent(`/team/accept-invite/${convite.token}`)}`;
+  if (contaExistente) {
+    const destino = convite
+      ? `/login?next=${encodeURIComponent(`/team/accept-invite/${convite.token}`)}`
+      : `/login`;
     return (
       <div className="space-y-4 rounded-md border bg-muted/40 px-4 py-6 text-center" role="status">
         <p className="text-sm font-medium">{t("Você já tem uma conta com este e-mail")}</p>
         <p className="text-sm text-muted-foreground">
-          {t("Entre com ela para aceitar o convite — não é preciso criar outra.")}
+          {convite
+            ? t("Entre com ela para aceitar o convite — não é preciso criar outra.")
+            : t("Essa conta já foi cadastrada e está pronta. Clique abaixo para entrar com sua senha.")}
         </p>
         <Button asChild className="w-full">
-          <Link href={destino}>{t("Entrar e aceitar o convite")}</Link>
+          <Link href={destino}>{t("Ir para o Login e Entrar")}</Link>
         </Button>
       </div>
     );

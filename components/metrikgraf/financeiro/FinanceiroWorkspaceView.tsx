@@ -1,0 +1,1813 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowClockwise,
+  CalendarCheck,
+  ChartLineUp,
+  CheckCircle as PhosphorCheckCircle,
+  CurrencyDollar,
+  Package as PhosphorPackage,
+  RocketLaunch,
+  Scales,
+  ShieldCheck,
+  Tag,
+  TrendDown,
+  TrendUp,
+} from "@phosphor-icons/react";
+import {
+  AlertTriangle,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  Calculator,
+  CheckCircle2,
+  FileText,
+  FileUp,
+  Plus,
+  Printer,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Wallet,
+} from "lucide-react";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { toast } from "sonner";
+import {
+  type ClienteFiscalPendenteDetails,
+  FiscalClienteLinkModal,
+} from "@/components/metrikgraf/fiscal/FiscalClienteLinkModal";
+import {
+  FiscalDocumentoA4Modal,
+  type FiscalEmpresaCabecalho,
+} from "@/components/metrikgraf/fiscal/FiscalDocumentoA4Modal";
+import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
+import {
+  CountUp,
+  PillNav,
+  SpotlightCard,
+} from "@/components/metrikgraf/ui/MotionPrimitives";
+import { NumericInput } from "@/components/metrikgraf/ui/NumericInput";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useTagDeIdioma } from "@/hooks/i18n/useLocaleDeData";
+import { useT } from "@/hooks/i18n/useT";
+import { apiClient } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/types";
+import {
+  calcularMetricasFinanceiras,
+  type LeadFinanceiro,
+  type MetricasFinanceirasResumo,
+} from "@/lib/financeiro/metricas";
+import {
+  classifyVencimentoStatus,
+  type ParsedBoletoPdfResult,
+} from "@/lib/metrikgraf/financeiro/boletoParser";
+import { formatBRL } from "@/lib/metrikgraf/format";
+import type {
+  DocumentoFiscalCobrancaRecord,
+  FinanceiroLancamentoRecord,
+} from "@/lib/metrikgraf/validators/erpSuite";
+
+export type FinanceiroUnicoTab =
+  | "pagar"
+  | "receber"
+  | "fluxo"
+  | "documentos"
+  | "vendas";
+
+interface FinanceiroApiPayload {
+  lancamentos: FinanceiroLancamentoRecord[];
+  documentos: DocumentoFiscalCobrancaRecord[];
+  alertaVencimentoDias: number;
+  resumo: {
+    receberAberto: number;
+    pagarAberto: number;
+    receberPago: number;
+    pagarPago: number;
+    saldoRealizado: number;
+    saldoProjetado: number;
+    alertasCount: number;
+  };
+}
+
+interface PendingEmitRequest {
+  lancamento: FinanceiroLancamentoRecord;
+  tipoDoc: "nfe" | "nfse" | "boleto";
+  contactIdOverride?: string | null;
+  companyIdOverride?: string | null;
+  nomeOverride?: string;
+  docOverride?: string;
+}
+
+export function FinanceiroWorkspaceView({
+  metricasIniciais,
+  leads,
+  orgName,
+  empresaCabecalho,
+}: {
+  metricasIniciais: MetricasFinanceirasResumo;
+  leads: LeadFinanceiro[];
+  orgName?: string;
+  empresaCabecalho?: FiscalEmpresaCabecalho;
+}) {
+  const t = useT();
+  const locale = useTagDeIdioma();
+
+  const [tab, setTab] = useState<FinanceiroUnicoTab>("pagar");
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const [lancamentos, setLancamentos] = useState<FinanceiroLancamentoRecord[]>([]);
+  const [documentos, setDocumentos] = useState<DocumentoFiscalCobrancaRecord[]>([]);
+  const [alertaVencimentoDias, setAlertaVencimentoDias] = useState(3);
+  const [empresaConfig, setEmpresaConfig] = useState<FiscalEmpresaCabecalho>(
+    empresaCabecalho ?? { nomeFantasia: orgName, razaoSocial: orgName },
+  );
+
+  const [modalDoc, setModalDoc] = useState<DocumentoFiscalCobrancaRecord | null>(null);
+  const [linkFiscalModal, setLinkFiscalModal] = useState<{
+    open: boolean;
+    seq: number;
+    details: ClienteFiscalPendenteDetails | null;
+    pendingEmit: PendingEmitRequest | null;
+  }>({ open: false, seq: 0, details: null, pendingEmit: null });
+
+  const [showForm, setShowForm] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
+  const [form, setForm] = useState({
+    tipo: "pagar" as "pagar" | "receber",
+    descricao: "",
+    entidade_nome: "",
+    entidade_cnpj: "",
+    categoria: "Fornecedores / Boletos",
+    valor_bruto: 0,
+    data_vencimento: new Date().toISOString().slice(0, 10),
+    linha_digitavel: "",
+    codigo_barras: "",
+    banco_nome: "",
+    pdf_nome_arquivo: "",
+  });
+
+  // Estado da aba Vendas (métricas comerciais do CRM)
+  const [periodoFiltro, setPeriodoFiltro] = useState<string>("mes_atual");
+  const [metricas, setMetricas] = useState<MetricasFinanceirasResumo>(metricasIniciais);
+  const [recarregandoVendas, setRecarregandoVendas] = useState(false);
+
+  const hydrate = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [{ data: finData }, cfgRes] = await Promise.all([
+        apiClient.get<{ data: FinanceiroApiPayload }>("/api/v1/mg/financeiro"),
+        apiClient
+          .get<{ data: { empresa?: FiscalEmpresaCabecalho } }>("/api/v1/mg/configuracoes")
+          .catch(() => null),
+      ]);
+      setLancamentos(Array.isArray(finData.lancamentos) ? finData.lancamentos : []);
+      setDocumentos(Array.isArray(finData.documentos) ? finData.documentos : []);
+      setAlertaVencimentoDias(finData.alertaVencimentoDias ?? 3);
+      if (cfgRes?.data?.empresa) {
+        setEmpresaConfig(cfgRes.data.empresa);
+      }
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao carregar Financeiro Único.")));
+    } finally {
+      setLoading(false);
+    }
+  }, [t]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void hydrate(), 0);
+    return () => window.clearTimeout(timer);
+  }, [hydrate]);
+
+  const handleUploadBoletoPdf = async (file: File | null) => {
+    if (!file) return;
+    setTab("pagar");
+    setShowForm(true);
+    setPdfNotice(t("Lendo PDF do boleto..."));
+    setSaving(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const { data: res } = await apiClient.postForm<{
+        data: { fileName: string; parsed: ParsedBoletoPdfResult };
+      }>("/api/v1/mg/financeiro/parse-boleto", fd);
+
+      const d = res.parsed;
+      setForm((prev) => ({
+        ...prev,
+        tipo: "pagar",
+        descricao: prev.descricao || `${t("Boleto")} ${file.name.replace(/\.pdf$/i, "")}`,
+        entidade_nome: d.beneficiarioNome || prev.entidade_nome,
+        entidade_cnpj: d.beneficiarioCnpj || prev.entidade_cnpj,
+        valor_bruto: d.valor ?? prev.valor_bruto,
+        data_vencimento: d.dataVencimento ?? prev.data_vencimento,
+        linha_digitavel: d.linhaDigitavel ?? prev.linha_digitavel,
+        codigo_barras: d.codigoBarras ?? prev.codigo_barras,
+        banco_nome: d.bancoNome ?? prev.banco_nome,
+        pdf_nome_arquivo: res.fileName || file.name,
+      }));
+
+      if (d.confianca === "alta") {
+        setPdfNotice(
+          `${t("Linha Digitável FEBRABAN validada")} (${d.bancoNome ?? "BR"})! ${t("Confira e salve.")}`,
+        );
+        toast.success(t("Valor e Vencimento extraídos automaticamente do PDF!"));
+      } else {
+        setPdfNotice(d.aviso ?? t("Confira valor e vencimento antes de salvar."));
+        toast.info(d.aviso ?? t("PDF anexado; confira os campos."));
+      }
+    } catch (err) {
+      setForm((prev) => ({ ...prev, pdf_nome_arquivo: file.name }));
+      setPdfNotice(t("Não foi possível ler o PDF automaticamente — preencha Valor e Vencimento."));
+      toast.error(extractMgApiError(err, t("Erro ao processar PDF do boleto.")));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveLancamento = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.descricao.trim() || form.valor_bruto <= 0) {
+      toast.error(t("Informe descrição e valor maior que zero."));
+      return;
+    }
+    setSaving(true);
+    try {
+      const { data: created } = await apiClient.post<{
+        data: FinanceiroLancamentoRecord;
+      }>("/api/v1/mg/financeiro", {
+        action: "create_lancamento",
+        data: {
+          tipo: form.tipo,
+          origem: form.pdf_nome_arquivo ? "boleto_pdf" : "manual",
+          entidade_nome: form.entidade_nome.trim() || null,
+          entidade_cnpj: form.entidade_cnpj.trim() || null,
+          descricao: form.descricao.trim(),
+          categoria: form.categoria.trim() || "Operacional",
+          forma_pagamento: form.linha_digitavel ? "Boleto" : "Pix",
+          valor_bruto: form.valor_bruto,
+          taxa_pct: 0,
+          data_emissao: new Date().toISOString().slice(0, 10),
+          data_vencimento: form.data_vencimento,
+          status: "pendente",
+          linha_digitavel: form.linha_digitavel.trim() || null,
+          codigo_barras: form.codigo_barras.trim() || null,
+          banco_nome: form.banco_nome.trim() || null,
+          pdf_nome_arquivo: form.pdf_nome_arquivo || null,
+        },
+      });
+      setLancamentos((prev) => [created, ...prev]);
+      setShowForm(false);
+      setPdfNotice(null);
+      setForm({
+        tipo: "pagar",
+        descricao: "",
+        entidade_nome: "",
+        entidade_cnpj: "",
+        categoria: "Fornecedores / Boletos",
+        valor_bruto: 0,
+        data_vencimento: new Date().toISOString().slice(0, 10),
+        linha_digitavel: "",
+        codigo_barras: "",
+        banco_nome: "",
+        pdf_nome_arquivo: "",
+      });
+      toast.success(t("Lançamento financeiro salvo."));
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao gravar lançamento financeiro.")));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleBaixa = async (item: FinanceiroLancamentoRecord, nextAction: "mark_paid" | "mark_pending") => {
+    setSaving(true);
+    try {
+      const { data: updated } = await apiClient.post<{
+        data: FinanceiroLancamentoRecord;
+      }>("/api/v1/mg/financeiro", {
+        action: nextAction,
+        data: { id: item.id },
+      });
+      setLancamentos((prev) => prev.map((l) => (l.id === item.id ? updated : l)));
+      toast.success(
+        nextAction === "mark_paid"
+          ? `${item.descricao}: ${t("título baixado como Pago.")}`
+          : `${item.descricao}: ${t("baixa estornada para Pendente.")}`,
+      );
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao atualizar status do lançamento.")));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleImportRkwMonth = async () => {
+    const compMes = new Date().toISOString().slice(0, 7);
+    setSaving(true);
+    try {
+      const { data: res } = await apiClient.post<{
+        data: { insertedCount: number; competenciaMes: string };
+      }>("/api/v1/mg/financeiro", {
+        action: "import_rkw_month",
+        data: { competencia_mes: compMes },
+      });
+      if (res.insertedCount === 0) {
+        toast.info(
+          `${t("Nenhuma despesa fixa RKW pendente de importação para")} ${res.competenciaMes}.`,
+        );
+      } else {
+        toast.success(
+          `${res.insertedCount} ${t("despesa(s) fixa(s) do Mapa RKW lançada(s) em Contas a Pagar")} (${res.competenciaMes}).`,
+        );
+        await hydrate();
+      }
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao importar despesas RKW.")));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const executeEmitirDoc = async (req: PendingEmitRequest) => {
+    setSaving(true);
+    try {
+      const { data: res } = await apiClient.post<{
+        data: {
+          documento: DocumentoFiscalCobrancaRecord;
+          avisoProvedor: string | null;
+        };
+      }>("/api/v1/mg/fiscal/emitir", {
+        tipo_documento: req.tipoDoc,
+        os_id: req.lancamento.os_id ?? null,
+        os_codigo: req.lancamento.os_codigo ?? null,
+        financeiro_lancamento_id: req.lancamento.id,
+        ...(req.contactIdOverride ? { contact_id: req.contactIdOverride } : {}),
+        ...(req.companyIdOverride ? { company_id: req.companyIdOverride } : {}),
+        valor_total: Math.max(0.01, req.lancamento.valor_bruto),
+        data_vencimento: req.lancamento.data_vencimento,
+        descricao_itens: req.lancamento.descricao,
+        cliente: {
+          nomeRazao: req.nomeOverride ?? req.lancamento.entidade_nome ?? req.lancamento.descricao,
+          cpfCnpj: req.docOverride ?? req.lancamento.entidade_cnpj ?? null,
+        },
+      });
+
+      setDocumentos((prev) => [res.documento, ...prev]);
+      setModalDoc(res.documento);
+      if (res.avisoProvedor) toast.warning(res.avisoProvedor);
+      else toast.success(`${req.tipoDoc.toUpperCase()} #${res.documento.numero} ${t("emitida!")}`);
+      void hydrate();
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.status === 422 &&
+        err.code === "mg_cliente_fiscal_obrigatorio"
+      ) {
+        const details = (err.details ?? {}) as ClienteFiscalPendenteDetails;
+        setLinkFiscalModal((prev) => ({
+          open: true,
+          seq: prev.seq + 1,
+          details: {
+            ...details,
+            financeiroLancamentoId: details.financeiroLancamentoId ?? req.lancamento.id,
+            osId: details.osId ?? req.lancamento.os_id ?? null,
+            clienteSnapshot: {
+              ...(details.clienteSnapshot ?? {}),
+              nomeRazao:
+                details.clienteSnapshot?.nomeRazao ??
+                req.lancamento.entidade_nome ??
+                req.lancamento.descricao,
+              cpfCnpj:
+                details.clienteSnapshot?.cpfCnpj ??
+                req.lancamento.entidade_cnpj ??
+                null,
+            },
+          },
+          pendingEmit: req,
+        }));
+      } else {
+        toast.error(extractMgApiError(err, t("Erro ao emitir documento fiscal/boleto.")));
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const metrics = useMemo(() => {
+    let receberAberto = 0;
+    let receberPago = 0;
+    let pagarAberto = 0;
+    let pagarPago = 0;
+    let alertasCount = 0;
+
+    for (const l of lancamentos) {
+      if (l.status === "cancelado") continue;
+      if (l.tipo === "receber") {
+        if (l.status === "pago") receberPago += l.valor_liquido;
+        else receberAberto += l.valor_bruto;
+      } else if (l.status === "pago") {
+        pagarPago += l.valor_bruto;
+      } else {
+        pagarAberto += l.valor_bruto;
+        const cls = classifyVencimentoStatus(
+          l.data_vencimento,
+          l.status,
+          alertaVencimentoDias,
+        );
+        if (
+          cls.nivel === "vencido" ||
+          cls.nivel === "vence_hoje" ||
+          cls.nivel === "proximo"
+        ) {
+          alertasCount++;
+        }
+      }
+    }
+
+    const saldoRealizado = receberPago - pagarPago;
+    return {
+      receberAberto,
+      pagarAberto,
+      receberPago,
+      pagarPago,
+      saldoRealizado,
+      saldoProjetado: saldoRealizado + receberAberto - pagarAberto,
+      alertasCount,
+    };
+  }, [lancamentos, alertaVencimentoDias]);
+
+  const q = search.trim().toLowerCase();
+  const visibleLancamentos = useMemo(() => {
+    return lancamentos.filter((l) => {
+      if (tab === "receber" && l.tipo !== "receber") return false;
+      if (tab === "pagar" && l.tipo !== "pagar") return false;
+      if (!q) return true;
+      return (
+        l.descricao.toLowerCase().includes(q) ||
+        (l.entidade_nome ?? "").toLowerCase().includes(q) ||
+        (l.os_codigo ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [lancamentos, tab, q]);
+
+  const fluxoTimeline = useMemo(() => {
+    const sorted = [...visibleLancamentos]
+      .filter((l) => l.status !== "cancelado")
+      .sort((a, b) => a.data_vencimento.localeCompare(b.data_vencimento));
+    const timeline: Array<{
+      item: FinanceiroLancamentoRecord;
+      delta: number;
+      saldoAcumulado: number;
+    }> = [];
+    let runningSaldo = 0;
+    for (const l of sorted) {
+      const delta = l.tipo === "receber" ? l.valor_liquido : -l.valor_bruto;
+      runningSaldo = Math.round((runningSaldo + delta) * 100) / 100;
+      timeline.push({ item: l, delta, saldoAcumulado: runningSaldo });
+    }
+    return timeline;
+  }, [visibleLancamentos]);
+
+  const formatVencLabel = (l: FinanceiroLancamentoRecord) => {
+    const venc = classifyVencimentoStatus(
+      l.data_vencimento,
+      l.status,
+      alertaVencimentoDias,
+    );
+    let label: string;
+    if (venc.nivel === "pago") label = t("Pago");
+    else if (venc.nivel === "cancelado") label = t("Cancelado");
+    else if (venc.nivel === "vencido")
+      label = `${t("Vencido há")} ${Math.abs(venc.diasRestantes ?? 1)} ${t("dia(s)")}`;
+    else if (venc.nivel === "vence_hoje") label = t("Vence HOJE");
+    else if (venc.diasRestantes !== null)
+      label = `${t("Vence em")} ${venc.diasRestantes} ${t("dia(s)")}`;
+    else label = t("Em aberto");
+
+    return { nivel: venc.nivel, label };
+  };
+
+  // Dados da aba Vendas
+  const atualizarMetricasVendas = () => {
+    setRecarregandoVendas(true);
+    window.setTimeout(() => {
+      setMetricas(calcularMetricasFinanceiras(leads, new Date()));
+      setRecarregandoVendas(false);
+    }, 250);
+  };
+
+  const dadosGraficoMensal = useMemo(
+    () =>
+      metricas.comparativoMensal.map((m) => ({
+        name: m.rotulo,
+        faturado: Math.round(m.faturadoCents / 100),
+        producao: Math.round(m.producaoCents / 100),
+        meta: Math.round(m.metaCents / 100),
+      })),
+    [metricas.comparativoMensal],
+  );
+
+  const dadosGraficoDiario = useMemo(
+    () =>
+      metricas.ritmoDiario.map((d) => ({
+        name: d.diaFormatado,
+        acumulado: Math.round(d.acumuladoCents / 100),
+        projecao: Math.round(d.projecaoCents / 100),
+      })),
+    [metricas.ritmoDiario],
+  );
+
+  const pagarCount = lancamentos.filter((l) => l.tipo === "pagar").length;
+  const receberCount = lancamentos.filter((l) => l.tipo === "receber").length;
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <SpotlightCard className="rounded-2xl border p-4">
+          <div
+            className="flex items-center justify-between text-[11px] font-semibold"
+            style={{ color: "var(--crm-text-muted)" }}
+          >
+            <span>{t("Saldo Caixa Realizado")}</span>
+            <Wallet className="h-4 w-4" style={{ color: "var(--crm-accent)" }} />
+          </div>
+          <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums">
+            <CountUp value={metrics.saldoRealizado} prefix="R$ " decimals={2} />
+          </div>
+          <div className="mt-1 text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Recebimentos menos pagamentos liquidados")}
+          </div>
+        </SpotlightCard>
+
+        <SpotlightCard className="rounded-2xl border p-4">
+          <div
+            className="flex items-center justify-between text-[11px] font-semibold"
+            style={{ color: "var(--crm-text-muted)" }}
+          >
+            <span>{t("Contas a Receber (Aberto)")}</span>
+            <ArrowDownCircle className="h-4 w-4" style={{ color: "var(--crm-accent)" }} />
+          </div>
+          <div
+            className="mt-1 font-mono text-2xl font-extrabold tabular-nums"
+            style={{ color: "var(--crm-accent)" }}
+          >
+            <CountUp value={metrics.receberAberto} prefix="R$ " decimals={2} />
+          </div>
+          <div className="mt-1 text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Integrado às parcelas das O.S.")}
+          </div>
+        </SpotlightCard>
+
+        <SpotlightCard className="rounded-2xl border p-4">
+          <div
+            className="flex items-center justify-between text-[11px] font-semibold"
+            style={{ color: "var(--crm-text-muted)" }}
+          >
+            <span>{t("Contas a Pagar (Aberto)")}</span>
+            <ArrowUpCircle className="h-4 w-4" style={{ color: "var(--crm-coral-fg)" }} />
+          </div>
+          <div
+            className="mt-1 font-mono text-2xl font-extrabold tabular-nums"
+            style={{ color: "var(--crm-coral-fg)" }}
+          >
+            <CountUp value={metrics.pagarAberto} prefix="R$ " decimals={2} />
+          </div>
+          <div className="mt-1 text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Boletos PDF, compras e despesas fixas")}
+          </div>
+        </SpotlightCard>
+
+        <SpotlightCard className="rounded-2xl border p-4">
+          <div
+            className="flex items-center justify-between text-[11px] font-semibold"
+            style={{ color: "var(--crm-text-muted)" }}
+          >
+            <span>
+              {t("Alertas de Vencimento")} (≤ {alertaVencimentoDias}d)
+            </span>
+            <AlertTriangle className="h-4 w-4" style={{ color: "var(--crm-amber-fg)" }} />
+          </div>
+          <div
+            className="mt-1 font-mono text-2xl font-extrabold tabular-nums"
+            style={{
+              color:
+                metrics.alertasCount > 0 ? "var(--crm-amber-fg)" : "var(--crm-text)",
+            }}
+          >
+            <CountUp value={metrics.alertasCount} decimals={0} />
+          </div>
+          <div className="mt-1 text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
+            {t("Boletos vencidos ou prestes a vencer")}
+          </div>
+        </SpotlightCard>
+      </div>
+
+      {/* Navegação 5 abas (Regra 1b — Financeiro Único) + Ações */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PillNav<FinanceiroUnicoTab>
+          ariaLabel={t("Abas do Financeiro Único")}
+          value={tab}
+          onChange={setTab}
+          items={[
+            { id: "pagar", label: `${t("Contas a Pagar")} (${pagarCount})` },
+            { id: "receber", label: `${t("Contas a Receber")} (${receberCount})` },
+            { id: "fluxo", label: t("Fluxo de Caixa") },
+            {
+              id: "documentos",
+              label: `${t("Documentos Fiscais & Boletos")} (${documentos.length})`,
+            },
+            { id: "vendas", label: t("Vendas") },
+          ]}
+        />
+
+        {tab !== "vendas" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="flex items-center gap-2 rounded-lg border px-3 py-1.5"
+              style={{
+                backgroundColor: "var(--crm-surface)",
+                borderColor: "var(--crm-border)",
+              }}
+            >
+              <Search className="h-3.5 w-3.5" style={{ color: "var(--crm-text-subtle)" }} />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t("Buscar cliente, fornecedor, O.S...")}
+                className="w-44 bg-transparent text-xs outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void hydrate()}
+              aria-label={t("Atualizar financeiro")}
+              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold"
+              style={{
+                backgroundColor: "var(--crm-surface)",
+                borderColor: "var(--crm-border-strong)",
+              }}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            </button>
+
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleImportRkwMonth()}
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold disabled:opacity-60"
+              style={{
+                backgroundColor: "var(--crm-surface)",
+                borderColor: "var(--crm-border-strong)",
+              }}
+            >
+              <Calculator className="h-3.5 w-3.5" /> {t("Importar Despesas RKW")}
+            </button>
+
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold"
+              style={{
+                backgroundColor: "var(--crm-amber-soft)",
+                borderColor: "var(--crm-amber-fg)",
+                color: "var(--crm-amber-fg)",
+              }}
+            >
+              <FileUp className="h-3.5 w-3.5" /> {t("Importar Boleto PDF")}
+              <input
+                type="file"
+                accept="application/pdf,.pdf"
+                className="hidden"
+                onChange={(e) => {
+                  void handleUploadBoletoPdf(e.target.files?.[0] ?? null);
+                  e.currentTarget.value = "";
+                }}
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (tab === "receber") {
+                  setForm((f) => ({ ...f, tipo: "receber" }));
+                } else {
+                  setForm((f) => ({ ...f, tipo: "pagar" }));
+                }
+                setShowForm((v) => !v);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold"
+              style={{
+                backgroundColor: "var(--crm-accent)",
+                color: "var(--crm-accent-fg)",
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" /> {t("Novo Lançamento")}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {showForm && tab !== "vendas" && (
+        <form
+          onSubmit={(e) => void handleSaveLancamento(e)}
+          className="space-y-3 rounded-2xl border p-4"
+          style={{
+            backgroundColor: "var(--crm-surface)",
+            borderColor: "var(--crm-accent)",
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold">{t("Lançamento Financeiro / Boleto PDF")}</h3>
+            {pdfNotice && (
+              <span
+                className="rounded px-2.5 py-0.5 text-[11px] font-bold"
+                style={{
+                  backgroundColor: "var(--crm-amber-soft)",
+                  color: "var(--crm-amber-fg)",
+                }}
+              >
+                {pdfNotice}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
+            <label className="text-[11px] font-semibold">
+              {t("Tipo")}
+              <select
+                value={form.tipo}
+                onChange={(e) =>
+                  setForm({ ...form, tipo: e.target.value as "pagar" | "receber" })
+                }
+                className="mt-1 h-9 w-full rounded-lg border px-2 text-xs"
+                style={{ borderColor: "var(--crm-border-strong)" }}
+              >
+                <option value="pagar">{t("Conta a Pagar")}</option>
+                <option value="receber">{t("Conta a Receber")}</option>
+              </select>
+            </label>
+            <label className="text-[11px] font-semibold sm:col-span-2">
+              {t("Descrição")}
+              <input
+                required
+                value={form.descricao}
+                onChange={(e) => setForm({ ...form, descricao: e.target.value })}
+                className="mt-1 h-9 w-full rounded-lg border px-2.5 text-xs"
+                style={{ borderColor: "var(--crm-border-strong)" }}
+              />
+            </label>
+            <label className="text-[11px] font-semibold">
+              {t("Cedente / Cliente")}
+              <input
+                value={form.entidade_nome}
+                onChange={(e) => setForm({ ...form, entidade_nome: e.target.value })}
+                className="mt-1 h-9 w-full rounded-lg border px-2.5 text-xs"
+                style={{ borderColor: "var(--crm-border-strong)" }}
+              />
+            </label>
+            <label className="text-[11px] font-semibold">
+              {t("Valor (R$)")}
+              <NumericInput
+                min={0.01}
+                decimals={2}
+                value={form.valor_bruto}
+                onValueChange={(v) => setForm({ ...form, valor_bruto: v })}
+                className="mt-1 h-9 w-full rounded-lg border px-2.5 text-right font-mono text-xs font-bold"
+                style={{ borderColor: "var(--crm-border-strong)" }}
+              />
+            </label>
+            <label className="text-[11px] font-semibold">
+              {t("Vencimento")}
+              <input
+                type="date"
+                value={form.data_vencimento}
+                onChange={(e) => setForm({ ...form, data_vencimento: e.target.value })}
+                className="mt-1 h-9 w-full rounded-lg border px-2 font-mono text-xs"
+                style={{ borderColor: "var(--crm-border-strong)" }}
+              />
+            </label>
+          </div>
+
+          {form.linha_digitavel && (
+            <div
+              className="rounded-lg border px-3 py-1.5 font-mono text-[11px]"
+              style={{
+                borderColor: "var(--crm-border)",
+                backgroundColor: "var(--crm-surface-muted)",
+              }}
+            >
+              <strong>{t("Linha Digitável Lida")}:</strong> {form.linha_digitavel}{" "}
+              {form.banco_nome ? `(${form.banco_nome})` : ""}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowForm(false)}
+              className="rounded-lg border px-3 py-1.5 text-xs font-semibold"
+              style={{ borderColor: "var(--crm-border-strong)" }}
+            >
+              {t("Cancelar")}
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg px-4 py-1.5 text-xs font-bold disabled:opacity-60"
+              style={{
+                backgroundColor: "var(--crm-accent)",
+                color: "var(--crm-accent-fg)",
+              }}
+            >
+              {t("Gravar Título")}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* ABA 4: DOCUMENTOS FISCAIS & BOLETOS */}
+      {tab === "documentos" && (
+        <div
+          className="overflow-hidden rounded-2xl border"
+          style={{
+            backgroundColor: "var(--crm-surface)",
+            borderColor: "var(--crm-border)",
+          }}
+        >
+          {documentos.length === 0 ? (
+            <div className="p-8 text-center text-xs" style={{ color: "var(--crm-text-muted)" }}>
+              {t(
+                "Nenhuma NF-e, NFS-e ou Boleto emitido ainda. Emita direto na baixa da O.S. ou nos títulos a receber.",
+              )}
+            </div>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead style={{ backgroundColor: "var(--crm-surface-muted)" }}>
+                <tr className="text-[10.5px] uppercase" style={{ color: "var(--crm-text-subtle)" }}>
+                  <th className="px-4 py-2.5">{t("Documento")}</th>
+                  <th className="px-3 py-2.5">{t("Cliente")}</th>
+                  <th className="px-3 py-2.5">{t("Provedor / Amb.")}</th>
+                  <th className="px-3 py-2.5 text-right">{t("Valor")}</th>
+                  <th className="px-4 py-2.5 text-right">{t("Imprimir / DANFE")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {documentos.map((doc) => (
+                  <tr key={doc.id} className="border-t" style={{ borderColor: "var(--crm-border)" }}>
+                    <td className="px-4 py-2.5 font-mono font-bold uppercase">
+                      {doc.tipo_documento} #{doc.numero} {doc.os_codigo ? `• ${doc.os_codigo}` : ""}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold">{doc.cliente_nome}</div>
+                      {doc.cliente_documento && (
+                        <div className="font-mono text-[10.5px]" style={{ color: "var(--crm-text-muted)" }}>
+                          {doc.cliente_documento}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-[11px]">
+                      {doc.provedor} ({doc.ambiente})
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-mono font-bold">
+                      {formatBRL(doc.valor_total)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setModalDoc(doc)}
+                        className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold"
+                        style={{
+                          borderColor: "var(--crm-accent)",
+                          color: "var(--crm-accent)",
+                        }}
+                      >
+                        <Printer className="h-3 w-3" /> {t("Visualizar A4")}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {/* ABA 3: FLUXO DE CAIXA */}
+      {tab === "fluxo" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div
+              className="rounded-xl border p-4"
+              style={{
+                backgroundColor: "var(--crm-surface)",
+                borderColor: "var(--crm-border)",
+              }}
+            >
+              <div className="text-[11px] font-semibold" style={{ color: "var(--crm-text-muted)" }}>
+                {t("Entradas Liquidadas")}
+              </div>
+              <div className="mt-1 font-mono text-xl font-black" style={{ color: "var(--crm-accent)" }}>
+                {formatBRL(metrics.receberPago)}
+              </div>
+            </div>
+            <div
+              className="rounded-xl border p-4"
+              style={{
+                backgroundColor: "var(--crm-surface)",
+                borderColor: "var(--crm-border)",
+              }}
+            >
+              <div className="text-[11px] font-semibold" style={{ color: "var(--crm-text-muted)" }}>
+                {t("Saídas Liquidadas")}
+              </div>
+              <div className="mt-1 font-mono text-xl font-black" style={{ color: "var(--crm-coral-fg)" }}>
+                {formatBRL(metrics.pagarPago)}
+              </div>
+            </div>
+            <div
+              className="rounded-xl border p-4"
+              style={{
+                backgroundColor: "var(--crm-surface)",
+                borderColor: "var(--crm-accent)",
+              }}
+            >
+              <div className="text-[11px] font-semibold" style={{ color: "var(--crm-text-muted)" }}>
+                {t("Saldo Projetado (Realizado + Aberto)")}
+              </div>
+              <div className="mt-1 font-mono text-xl font-black">
+                {formatBRL(metrics.saldoProjetado)}
+              </div>
+            </div>
+          </div>
+
+          <div
+            className="overflow-hidden rounded-2xl border"
+            style={{
+              backgroundColor: "var(--crm-surface)",
+              borderColor: "var(--crm-border)",
+            }}
+          >
+            {fluxoTimeline.length === 0 ? (
+              <div className="p-8 text-center text-xs" style={{ color: "var(--crm-text-muted)" }}>
+                {t("Nenhum lançamento financeiro no fluxo de caixa.")}
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead style={{ backgroundColor: "var(--crm-surface-muted)" }}>
+                  <tr className="text-[10.5px] uppercase" style={{ color: "var(--crm-text-subtle)" }}>
+                    <th className="px-4 py-2.5">{t("Vencimento")}</th>
+                    <th className="px-3 py-2.5">{t("Descrição")}</th>
+                    <th className="px-3 py-2.5">{t("Status")}</th>
+                    <th className="px-3 py-2.5 text-right">{t("Movimento")}</th>
+                    <th className="px-4 py-2.5 text-right">{t("Saldo Acum.")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fluxoTimeline.map(({ item, delta, saldoAcumulado }) => (
+                    <tr key={item.id} className="border-t" style={{ borderColor: "var(--crm-border)" }}>
+                      <td className="px-4 py-2.5 font-mono">
+                        {new Date(`${item.data_vencimento.slice(0, 10)}T12:00:00`).toLocaleDateString(
+                          locale,
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold">
+                        {item.descricao}
+                        {item.os_codigo ? ` (${item.os_codigo})` : ""}
+                      </td>
+                      <td className="px-3 py-2.5 text-[11px]">
+                        {item.status === "pago" ? t("Liquidado") : t("Previsto / Aberto")}
+                      </td>
+                      <td
+                        className="px-3 py-2.5 text-right font-mono font-bold"
+                        style={{
+                          color: delta >= 0 ? "var(--crm-accent)" : "var(--crm-coral-fg)",
+                        }}
+                      >
+                        {delta >= 0 ? `+${formatBRL(delta)}` : formatBRL(delta)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-extrabold">
+                        {formatBRL(saldoAcumulado)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ABAS 1 & 2: CONTAS A PAGAR / CONTAS A RECEBER */}
+      {(tab === "pagar" || tab === "receber") && (
+        <div
+          className="overflow-hidden rounded-2xl border"
+          style={{
+            backgroundColor: "var(--crm-surface)",
+            borderColor: "var(--crm-border)",
+          }}
+        >
+          {visibleLancamentos.length === 0 ? (
+            <div className="p-8 text-center text-xs" style={{ color: "var(--crm-text-muted)" }}>
+              {loading
+                ? t("Carregando lançamentos financeiros...")
+                : t("Nenhum lançamento financeiro encontrado. Importe um boleto em PDF ou crie uma O.S.")}
+            </div>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead style={{ backgroundColor: "var(--crm-surface-muted)" }}>
+                <tr className="text-[10.5px] uppercase" style={{ color: "var(--crm-text-subtle)" }}>
+                  <th className="px-4 py-2.5">{t("Vencimento / Alerta")}</th>
+                  <th className="px-3 py-2.5">{t("Tipo")}</th>
+                  <th className="px-3 py-2.5">{t("Descrição & Origem")}</th>
+                  <th className="px-3 py-2.5 text-right">{t("Valor")}</th>
+                  <th className="px-4 py-2.5 text-right">{t("Baixa & Emissão Fiscal")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleLancamentos.map((l) => {
+                  const venc = formatVencLabel(l);
+                  return (
+                    <tr key={l.id} className="border-t" style={{ borderColor: "var(--crm-border)" }}>
+                      <td className="px-4 py-2.5">
+                        <div className="font-mono font-bold">
+                          {new Date(`${l.data_vencimento.slice(0, 10)}T12:00:00`).toLocaleDateString(
+                            locale,
+                          )}
+                        </div>
+                        <span
+                          className="inline-block rounded px-1.5 py-0.5 text-[10px] font-bold"
+                          style={{
+                            backgroundColor:
+                              venc.nivel === "vencido"
+                                ? "var(--crm-coral-soft)"
+                                : venc.nivel === "vence_hoje" || venc.nivel === "proximo"
+                                  ? "var(--crm-amber-soft)"
+                                  : venc.nivel === "pago"
+                                    ? "var(--crm-accent-soft)"
+                                    : "var(--crm-surface-muted)",
+                            color:
+                              venc.nivel === "vencido"
+                                ? "var(--crm-coral-fg)"
+                                : venc.nivel === "vence_hoje" || venc.nivel === "proximo"
+                                  ? "var(--crm-amber-fg)"
+                                  : venc.nivel === "pago"
+                                    ? "var(--crm-accent)"
+                                    : "var(--crm-text-muted)",
+                          }}
+                        >
+                          {venc.label}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className="rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
+                          style={{
+                            backgroundColor:
+                              l.tipo === "receber"
+                                ? "var(--crm-accent-soft)"
+                                : "var(--crm-coral-soft)",
+                            color:
+                              l.tipo === "receber"
+                                ? "var(--crm-accent)"
+                                : "var(--crm-coral-fg)",
+                          }}
+                        >
+                          {l.tipo === "receber" ? t("Receber") : t("Pagar")}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="font-semibold">
+                          {l.descricao} {l.os_codigo ? `• ${l.os_codigo}` : ""}
+                        </div>
+                        <div className="text-[10.5px]" style={{ color: "var(--crm-text-muted)" }}>
+                          {l.entidade_nome ?? l.categoria}
+                          {l.pdf_nome_arquivo ? ` • PDF: ${l.pdf_nome_arquivo}` : ""}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-extrabold">
+                        {formatBRL(l.valor_bruto)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                          {l.status === "pendente" ? (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleToggleBaixa(l, "mark_paid")}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-bold disabled:opacity-50"
+                              style={{
+                                backgroundColor: "var(--crm-accent)",
+                                color: "var(--crm-accent-fg)",
+                              }}
+                            >
+                              <CheckCircle2 className="h-3 w-3" /> {t("Dar Baixa")}
+                            </button>
+                          ) : l.status === "pago" ? (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleToggleBaixa(l, "mark_pending")}
+                              className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+                              style={{ borderColor: "var(--crm-border-strong)" }}
+                            >
+                              <RotateCcw className="h-3 w-3" /> {t("Estornar")}
+                            </button>
+                          ) : null}
+
+                          {l.tipo === "receber" && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() =>
+                                  void executeEmitirDoc({ lancamento: l, tipoDoc: "nfe" })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+                                style={{ borderColor: "var(--crm-border-strong)" }}
+                              >
+                                <FileText className="h-3 w-3" /> NF-e
+                              </button>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() =>
+                                  void executeEmitirDoc({ lancamento: l, tipoDoc: "nfse" })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+                                style={{ borderColor: "var(--crm-border-strong)" }}
+                              >
+                                <FileText className="h-3 w-3" /> NFS-e
+                              </button>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() =>
+                                  void executeEmitirDoc({ lancamento: l, tipoDoc: "boleto" })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+                                style={{ borderColor: "var(--crm-border-strong)" }}
+                              >
+                                <Receipt className="h-3 w-3" /> {t("Boleto")}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {/* ABA 5: VENDAS (Métricas comerciais do CRM preservadas via calcularMetricasFinanceiras) */}
+      {tab === "vendas" && (
+        <div className="flex flex-col gap-6 pt-1">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-bold tracking-tight text-foreground">
+                  {t("Desempenho Comercial & Projeção de Vendas")}
+                </h2>
+                <span className="inline-flex items-center rounded-md bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20 dark:bg-emerald-950/50 dark:text-emerald-400">
+                  {t("Tempo Real")}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {orgName
+                  ? `${t("Faturamento comercial, comparativo entre meses e projeções de")} ${orgName}`
+                  : t("Faturamento, comparativo entre meses e projeções de receita.")}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <Select value={periodoFiltro} onValueChange={setPeriodoFiltro}>
+                <SelectTrigger className="h-9 w-[180px] text-xs font-semibold">
+                  <SelectValue placeholder={t("Selecione o período")} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="mes_atual">{t("Mês Atual")}</SelectItem>
+                  <SelectItem value="ultimos_3_meses">{t("Últimos 3 Meses")}</SelectItem>
+                  <SelectItem value="ultimos_6_meses">{t("Últimos 6 Meses")}</SelectItem>
+                  <SelectItem value="ano_atual">{t("Ano Atual")}</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={atualizarMetricasVendas}
+                disabled={recarregandoVendas}
+                className="h-9 cursor-pointer gap-1.5 text-xs font-semibold"
+              >
+                <ArrowClockwise
+                  size={14}
+                  className={recarregandoVendas ? "animate-spin" : ""}
+                />
+                {t("Atualizar")}
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <Card className="border-emerald-200/80 bg-gradient-to-br from-emerald-50/50 to-emerald-100/20 shadow-xs dark:border-emerald-900/60 dark:from-emerald-950/20 dark:to-transparent">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                  {t("Faturado no Mês")}
+                </CardTitle>
+                <PhosphorCheckCircle
+                  size={20}
+                  weight="fill"
+                  className="text-emerald-600 dark:text-emerald-400"
+                />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-black text-emerald-950 dark:text-emerald-50">
+                  {formatBRL(metricas.faturamentoMesAtualCents / 100)}
+                </div>
+                <div className="mt-1 flex items-center gap-1.5 text-xs">
+                  {metricas.variacaoMoMPercent >= 0 ? (
+                    <span className="flex items-center font-bold text-emerald-600 dark:text-emerald-400">
+                      <TrendUp size={14} weight="bold" className="mr-0.5" />+
+                      {metricas.variacaoMoMPercent}%
+                    </span>
+                  ) : (
+                    <span className="flex items-center font-bold text-rose-600 dark:text-rose-400">
+                      <TrendDown size={14} weight="bold" className="mr-0.5" />
+                      {metricas.variacaoMoMPercent}%
+                    </span>
+                  )}
+                  <span className="font-medium text-muted-foreground">
+                    {t("vs mês anterior")}
+                  </span>
+                </div>
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  {metricas.pedidosFechadosMesAtualCount}{" "}
+                  {t("pedidos concluídos no mês")}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="border-blue-200/80 bg-gradient-to-br from-blue-50/50 to-blue-100/20 shadow-xs dark:border-blue-900/60 dark:from-blue-950/20 dark:to-transparent">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-blue-800 dark:text-blue-300">
+                  {t("Em Produção")}
+                </CardTitle>
+                <PhosphorPackage
+                  size={20}
+                  weight="fill"
+                  className="text-blue-600 dark:text-blue-400"
+                />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-black text-blue-950 dark:text-blue-50">
+                  {formatBRL(metricas.emProducaoCents / 100)}
+                </div>
+                <p className="mt-1 text-xs font-medium text-blue-700 dark:text-blue-300">
+                  {t("Receita aprovada na fábrica")}
+                </p>
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  {metricas.emProducaoCount} {t("ordens de serviço ativas")}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="border-amber-200/80 bg-gradient-to-br from-amber-50/50 to-amber-100/20 shadow-xs dark:border-amber-900/60 dark:from-amber-950/20 dark:to-transparent">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                  {t("Orçamentos Abertos")}
+                </CardTitle>
+                <FileText className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-black text-amber-950 dark:text-amber-50">
+                  {formatBRL(metricas.propostasAbertasCents / 100)}
+                </div>
+                <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+                  {t("Pipeline de orçamentos enviados")}
+                </p>
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  {metricas.propostasAbertasCount} {t("propostas em negociação")}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="border-indigo-200/80 bg-gradient-to-br from-indigo-50/50 to-indigo-100/20 shadow-xs dark:border-indigo-900/60 dark:from-indigo-950/20 dark:to-transparent">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-indigo-800 dark:text-indigo-300">
+                  {t("Ticket Médio")}
+                </CardTitle>
+                <CurrencyDollar
+                  size={20}
+                  weight="fill"
+                  className="text-indigo-600 dark:text-indigo-400"
+                />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-black text-indigo-950 dark:text-indigo-50">
+                  {formatBRL(metricas.ticketMedioCents / 100)}
+                </div>
+                <p className="mt-1 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                  {t("Média por pedido fechado")}
+                </p>
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  {t("Baseado nas ordens ativas e concluídas")}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="border-purple-200/80 bg-gradient-to-br from-purple-50/50 to-purple-100/20 shadow-xs dark:border-purple-900/60 dark:from-purple-950/20 dark:to-transparent">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-purple-800 dark:text-purple-300">
+                  {t("Projeção Próx. Mês")}
+                </CardTitle>
+                <ChartLineUp
+                  size={20}
+                  weight="fill"
+                  className="text-purple-600 dark:text-purple-400"
+                />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-black text-purple-950 dark:text-purple-50">
+                  {formatBRL(metricas.projecaoProximoMesCents / 100)}
+                </div>
+                <p className="mt-1 text-xs font-medium text-purple-700 dark:text-purple-300">
+                  {t("Cenário Realista (Run-rate + 35% conv.)")}
+                </p>
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  {t("Conservador")}: {formatBRL(metricas.projecaoConservadoraCents / 100)}
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Card className="shadow-xs">
+              <CardHeader>
+                <CardTitle className="text-base font-bold">
+                  {t("Comparativo de Faturamento Mensal (Últimos 6 Meses)")}
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  {t("Evolução do faturamento concluído vs ordens em produção e metas")}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="h-[280px] w-full pt-2">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={dadosGraficoMensal}
+                      margin={{ top: 10, right: 10, left: -15, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
+                      <XAxis dataKey="name" tickLine={false} tick={{ fontSize: 12 }} />
+                      <YAxis
+                        tickLine={false}
+                        axisLine={false}
+                        tick={{ fontSize: 11 }}
+                        tickFormatter={(v) =>
+                          `R$ ${v >= 1000 ? `${Math.round(v / 1000)}k` : v}`
+                        }
+                      />
+                      <Tooltip
+                        formatter={(val) => [formatBRL(Number(val ?? 0)), ""]}
+                        contentStyle={{
+                          borderRadius: "8px",
+                          fontSize: "12px",
+                          border: "1px solid #e2e8f0",
+                        }}
+                      />
+                      <Legend
+                        iconType="circle"
+                        wrapperStyle={{ fontSize: "12px", paddingTop: "10px" }}
+                      />
+                      <Bar
+                        dataKey="faturado"
+                        name={t("Faturado (R$)")}
+                        fill="#10b981"
+                        radius={[4, 4, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="producao"
+                        name={t("Em Produção (R$)")}
+                        fill="#3b82f6"
+                        radius={[4, 4, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="shadow-xs">
+              <CardHeader>
+                <CardTitle className="text-base font-bold">
+                  {t("Curva de Ritmo Diário no Mês Atual")}
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  {t("Faturamento acumulado dia a dia vs ritmo projetado para o mês")}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="h-[280px] w-full pt-2">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart
+                      data={dadosGraficoDiario}
+                      margin={{ top: 10, right: 10, left: -15, bottom: 0 }}
+                    >
+                      <defs>
+                        <linearGradient id="corFaturamento" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
+                          <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
+                      <XAxis dataKey="name" tickLine={false} tick={{ fontSize: 11 }} />
+                      <YAxis
+                        tickLine={false}
+                        axisLine={false}
+                        tick={{ fontSize: 11 }}
+                        tickFormatter={(v) =>
+                          `R$ ${v >= 1000 ? `${Math.round(v / 1000)}k` : v}`
+                        }
+                      />
+                      <Tooltip
+                        formatter={(val) => [formatBRL(Number(val ?? 0)), ""]}
+                        contentStyle={{
+                          borderRadius: "8px",
+                          fontSize: "12px",
+                          border: "1px solid #e2e8f0",
+                        }}
+                      />
+                      <Legend
+                        iconType="circle"
+                        wrapperStyle={{ fontSize: "12px", paddingTop: "10px" }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="acumulado"
+                        name={t("Acumulado (R$)")}
+                        stroke="#10b981"
+                        strokeWidth={2.5}
+                        fillOpacity={1}
+                        fill="url(#corFaturamento)"
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="projecao"
+                        name={t("Ritmo Projetado (R$)")}
+                        stroke="#94a3b8"
+                        strokeDasharray="4 4"
+                        strokeWidth={2}
+                        dot={false}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <Card className="border-purple-200/80 shadow-xs lg:col-span-1 dark:border-purple-900/60">
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <ChartLineUp
+                    size={20}
+                    weight="bold"
+                    className="text-purple-600 dark:text-purple-400"
+                  />
+                  <CardTitle className="text-base font-bold">
+                    {t("Projeção para o Próximo Mês")}
+                  </CardTitle>
+                </div>
+                <CardDescription className="text-xs">
+                  {t(
+                    "Estimativa baseada no ritmo diário de produção e conversão de orçamentos",
+                  )}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-800 dark:bg-slate-900/40">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
+                      <ShieldCheck size={16} weight="fill" className="text-slate-500" />
+                      {t("Cenário Conservador")}
+                    </span>
+                    <span className="text-sm font-black text-slate-900 dark:text-slate-100">
+                      {formatBRL(metricas.projecaoConservadoraCents / 100)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    {t(
+                      "Considera apenas a carteira recorrente e base fixa histórica sem novos orçamentos.",
+                    )}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border-2 border-purple-300 bg-purple-50/70 p-3.5 dark:border-purple-800 dark:bg-purple-950/40">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-xs font-black text-purple-900 dark:text-purple-200">
+                      <Scales
+                        size={16}
+                        weight="fill"
+                        className="text-purple-600 dark:text-purple-400"
+                      />
+                      {t("Cenário Realista (Recomendado)")}
+                    </span>
+                    <span className="text-base font-black text-purple-950 dark:text-purple-100">
+                      {formatBRL(metricas.projecaoProximoMesCents / 100)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-purple-900/80 dark:text-purple-300">
+                    {t(
+                      "Run-rate da fábrica mantido + conversão média de 35% das propostas em aberto.",
+                    )}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-emerald-300 bg-emerald-50/60 p-3.5 dark:border-emerald-800 dark:bg-emerald-950/40">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                      <RocketLaunch
+                        size={16}
+                        weight="fill"
+                        className="text-emerald-600 dark:text-emerald-400"
+                      />
+                      {t("Cenário Otimista")}
+                    </span>
+                    <span className="text-sm font-black text-emerald-950 dark:text-emerald-100">
+                      {formatBRL(metricas.projecaoOtimistaCents / 100)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    {t(
+                      "Capacidade plena de produção + conversão agressiva de 65% dos orçamentos.",
+                    )}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="shadow-xs lg:col-span-2">
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <Tag size={20} weight="bold" className="text-blue-600 dark:text-blue-400" />
+                  <CardTitle className="text-base font-bold">
+                    {t("Faturamento por Tipo de Material")}
+                  </CardTitle>
+                </div>
+                <CardDescription className="text-xs">
+                  {t(
+                    "Participação de cada tipo de serviço gráfico na receita total da gráfica",
+                  )}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-4">
+                  {metricas.categoriasMaterial.length === 0 ? (
+                    <p className="py-6 text-center text-sm text-muted-foreground">
+                      {t("Nenhum dado categorizado disponível ainda.")}
+                    </p>
+                  ) : (
+                    metricas.categoriasMaterial.map((cat, index) => {
+                      const coresBarra = [
+                        "bg-emerald-500",
+                        "bg-blue-500",
+                        "bg-indigo-500",
+                        "bg-purple-500",
+                        "bg-amber-500",
+                        "bg-rose-500",
+                      ];
+                      const cor = coresBarra[index % coresBarra.length] ?? "bg-primary";
+
+                      return (
+                        <div key={cat.nome} className="space-y-1.5">
+                          <div className="flex items-center justify-between text-xs font-medium">
+                            <span className="flex items-center gap-2 font-bold text-foreground">
+                              <span
+                                className={`inline-block h-2.5 w-2.5 rounded-full ${cor}`}
+                              />
+                              {cat.nome}
+                              <span className="text-[11px] font-normal text-muted-foreground">
+                                ({cat.quantidade}{" "}
+                                {cat.quantidade === 1 ? t("pedido") : t("pedidos")})
+                              </span>
+                            </span>
+                            <div className="flex items-center gap-3">
+                              <span className="font-semibold text-muted-foreground">
+                                {cat.percentual}%
+                              </span>
+                              <span className="font-bold text-foreground">
+                                {formatBRL(cat.totalCents / 100)}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                            <div
+                              className={`h-full rounded-full ${cor}`}
+                              style={{ width: `${Math.max(2, cat.percentual)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card className="shadow-xs">
+            <CardHeader>
+              <CardTitle className="text-base font-bold">
+                {t("Maiores Pedidos e Ordens de Serviço")}
+              </CardTitle>
+              <CardDescription className="text-xs">
+                {t(
+                  "Pedidos com maior impacto na receita da gráfica identificados pelo agente e pelo CRM",
+                )}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40">
+                      <TableHead className="w-[140px] text-xs font-bold">
+                        {t("Orçamento / OS")}
+                      </TableHead>
+                      <TableHead className="text-xs font-bold">
+                        {t("Cliente / Contato")}
+                      </TableHead>
+                      <TableHead className="text-xs font-bold">
+                        {t("Itens do Pedido")}
+                      </TableHead>
+                      <TableHead className="text-xs font-bold">
+                        {t("Etapa Atual")}
+                      </TableHead>
+                      <TableHead className="text-xs font-bold">
+                        {t("Previsão")}
+                      </TableHead>
+                      <TableHead className="text-right text-xs font-bold">
+                        {t("Valor Total")}
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {metricas.maioresPedidos.length === 0 ? (
+                      <TableRow>
+                        <TableCell
+                          colSpan={6}
+                          className="h-24 text-center text-sm text-muted-foreground"
+                        >
+                          {t("Nenhum pedido com valor registrado.")}
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      metricas.maioresPedidos.map((pedido) => {
+                        const cf = pedido.custom_fields ?? {};
+                        const numeroOrc =
+                          (cf["numero_orcamento"] as string) ||
+                          pedido.title.match(/#\d+/)?.[0] ||
+                          `#${pedido.id.slice(0, 6)}`;
+                        const itensTxt =
+                          (cf["itens"] as string) ||
+                          pedido.title.replace(/#\d+\s*/, "");
+                        const valorFormatado = pedido.value_cents
+                          ? formatBRL(pedido.value_cents / 100)
+                          : formatBRL(0);
+
+                        return (
+                          <TableRow key={pedido.id} className="hover:bg-muted/30">
+                            <TableCell className="font-mono text-xs font-bold text-foreground">
+                              {numeroOrc}
+                            </TableCell>
+                            <TableCell className="text-xs">
+                              <div className="font-semibold text-foreground">
+                                {pedido.contact_name || t("Cliente WhatsApp")}
+                              </div>
+                              {pedido.contact_phone && (
+                                <div className="font-mono text-[11px] text-muted-foreground">
+                                  {pedido.contact_phone}
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell
+                              className="max-w-[280px] truncate text-xs text-foreground"
+                              title={itensTxt}
+                            >
+                              {itensTxt}
+                            </TableCell>
+                            <TableCell className="text-xs">
+                              <span
+                                className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold ${
+                                  pedido.is_won
+                                    ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                    : pedido.is_producao
+                                      ? "bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20 dark:bg-blue-950/40 dark:text-blue-300"
+                                      : "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-950/40 dark:text-amber-300"
+                                }`}
+                              >
+                                {pedido.stage_name || t("Em aberto")}
+                              </span>
+                            </TableCell>
+                            <TableCell className="font-mono text-xs text-muted-foreground">
+                              {pedido.expected_close_date ? (
+                                <span className="flex items-center gap-1 font-medium text-foreground">
+                                  <CalendarCheck
+                                    size={14}
+                                    className="text-muted-foreground"
+                                  />
+                                  {new Date(
+                                    `${pedido.expected_close_date.slice(0, 10)}T12:00:00`,
+                                  ).toLocaleDateString(locale)}
+                                </span>
+                              ) : (
+                                "—"
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-xs font-bold text-foreground">
+                              {valorFormatado}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      <FiscalDocumentoA4Modal
+        open={Boolean(modalDoc)}
+        onClose={() => setModalDoc(null)}
+        documento={modalDoc}
+        empresa={empresaConfig}
+      />
+
+      <FiscalClienteLinkModal
+        open={linkFiscalModal.open}
+        instanceKey={linkFiscalModal.seq}
+        details={linkFiscalModal.details}
+        tipoDocumento={linkFiscalModal.pendingEmit?.tipoDoc ?? "nfe"}
+        onClose={() =>
+          setLinkFiscalModal((prev) => ({ ...prev, open: false, pendingEmit: null }))
+        }
+        onLinkedAndResume={async (linked) => {
+          const pending = linkFiscalModal.pendingEmit;
+          setLinkFiscalModal((prev) => ({ ...prev, open: false, pendingEmit: null }));
+          if (!pending) return;
+          await executeEmitirDoc({
+            ...pending,
+            contactIdOverride: linked.contactId,
+            companyIdOverride: linked.companyId,
+            nomeOverride: linked.razaoSocial,
+            docOverride: linked.cpfCnpj,
+          });
+        }}
+      />
+    </div>
+  );
+}

@@ -43,6 +43,12 @@ export interface RecusaDeCampos {
   faltando: { chave: string; rotulo: string; tipo?: string; opcoes?: { value: string; label: string }[] }[];
 }
 
+export interface TravaGraficaPendente {
+  leadId: string;
+  code: "mg_orcamento_nao_enviado_whatsapp" | "mg_os_obrigatoria_producao";
+  message: string;
+}
+
 interface OpcoesDeMove {
   /**
    * A recusa de campos obrigatórios vira DIÁLOGO, não toast (issue #1536):
@@ -57,6 +63,11 @@ interface OpcoesDeMove {
    * em que o card foi solto. Sem esta opção, cai no toast de sempre.
    */
   onRetomada?: (retomada: RetomadaPendente) => void;
+  /**
+   * Travas rígidas do módulo MetrikGraf (422) exibem toast acionável com
+   * atalho para abrir o orçamento vinculado.
+   */
+  onTravaGrafica?: (trava: TravaGraficaPendente) => void;
 }
 
 export function useMoveCard(pipelineId: string, opcoes: OpcoesDeMove = {}) {
@@ -133,6 +144,20 @@ export function useMoveCard(pipelineId: string, opcoes: OpcoesDeMove = {}) {
           opcoes.onCamposFaltando({ args, faltando });
           return;
         }
+      }
+      if (
+        err instanceof ApiError &&
+        err.status === 422 &&
+        (err.code === "mg_orcamento_nao_enviado_whatsapp" ||
+          err.code === "mg_os_obrigatoria_producao") &&
+        opcoes.onTravaGrafica
+      ) {
+        opcoes.onTravaGrafica({
+          leadId: args.leadId,
+          code: err.code,
+          message: err.message,
+        });
+        return;
       }
       showApiError(err);
     },

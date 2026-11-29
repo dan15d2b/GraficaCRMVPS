@@ -30,15 +30,40 @@ import { moedaDaOrganizacao } from "@/lib/catalogo/moeda-da-org";
 import { guardarFotosPorUrl } from "@/lib/catalogo/fotos-por-url";
 import { apagarDoBucket } from "@/lib/catalogo/fotos-no-bucket";
 import { COLUNAS_DO_PRODUTO, produtoCreateSchema } from "@/lib/schemas/produtos";
+import {
+  podeVerCustosMargem,
+  resolvePapelVisibilidade,
+} from "@/lib/metrikgraf/orcamentos/visibilidade";
 import { createClient } from "@/lib/supabase/server";
 import { traduzir } from "@/lib/i18n/dicionario";
 
 export const dynamic = "force-dynamic";
 
+function sanitizeCatalogProductsForRole<T>(rows: T[], podeVerCustos: boolean): T[] {
+  if (podeVerCustos) return rows;
+  return rows.map((row) => {
+    if (!row || typeof row !== "object") return row;
+    const rec = row as Record<string, unknown>;
+    const cfg = rec.config_tecnica_grafica;
+    if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return row;
+    const restCfg = { ...(cfg as Record<string, unknown>) };
+    delete restCfg.margem_padrao_pct;
+    delete restCfg.impostos_padrao_pct;
+    return { ...rec, config_tecnica_grafica: restCfg } as T;
+  });
+}
+
 export async function GET(req: NextRequest): Promise<Response> {
   const requestId = randomUUID();
   const authz = await requireRole("viewer", { requestId, resource: "catalog_products" });
   if (!authz.ok) return authz.response;
+
+  const visRole = resolvePapelVisibilidade({
+    role: authz.org.role,
+    isPlatformAdmin: authz.user.is_platform_admin,
+    support: Boolean(authz.user.support),
+  });
+  const podeVerCustos = podeVerCustosMargem(visRole);
 
   const params = req.nextUrl.searchParams;
   const filtro = filtroDaBuscaDoCatalogo(params.get("busca"));
@@ -89,9 +114,10 @@ export async function GET(req: NextRequest): Promise<Response> {
     });
   }
   if (error) return fail("internal_error", "Erro ao listar os produtos.", 500, { requestId });
-  if (!paginado) return ok(data ?? [], { requestId });
+  const visibleRows = sanitizeCatalogProductsForRole(data ?? [], podeVerCustos);
+  if (!paginado) return ok(visibleRows, { requestId });
   const total = count ?? null;
-  return ok(data ?? [], {
+  return ok(visibleRows, {
     requestId,
     meta: {
       total,

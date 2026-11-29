@@ -133,19 +133,21 @@ describe("sidebarGroups", () => {
       "/app/kanban",
       "/app/contacts",
       "/app/tasks",
-      // "/app/calls" (telefonia por SIP) NÃO entra aqui, e a ausência é a
-      // decisão: o módulo é OPCIONAL e nasce desligado (doc 27), então a porta
-      // no sidebar custaria um item a TODA instalação — e o vigésimo item é o
-      // que faz o menu rolar em 900px, que é a corrida por pixel que este
-      // teste existe para vigiar. A tela vive no hub do grupo e no ⌘K. Volta
-      // para cá no dia em que o app souber que o módulo está ligado (hoje isso
-      // é profile do compose, não estado que o aplicativo conheça).
+      "/app/products",
     ]);
-    // E continua alcançável: o hub é a porta dela.
+    // Produção e Financeiro migraram para o grupo nativo "grafica" (Fase 3).
+    const grafica = sidebarGroups(true, null).find((g) => g.group.id === "grafica");
+    expect(grafica?.items.map((i) => i.href)).toEqual([
+      "/app/orcamentos",
+      "/app/producao",
+      "/app/financeiro",
+    ]);
+    // Regra 1b: Comandas foi substituída pelo módulo único Gráfica -> Financeiro.
     expect(
       hubSections("crm", true, null).flatMap((s) => s.items.map((i) => i.href)),
-    ).toContain("/app/comandas");
+    ).not.toContain("/app/comandas");
     expect(NAV_GROUPS.find((g) => g.id === "crm")?.hub?.href).toBe("/app/crm");
+    expect(NAV_GROUPS.find((g) => g.id === "grafica")?.hub?.href).toBe("/app/grafica");
   });
 
   it("omite o grupo inteiro quando o papel não vê nenhum item dele", () => {
@@ -195,9 +197,8 @@ describe("hubSections", () => {
       "/app/calls",
       // #3933: a fila de ligações ativas, ao lado do histórico de chamadas. Só com o módulo ligado.
       "/app/cold-call",
-      "/app/comandas",
-      "/app/cadencias",
       "/app/products",
+      "/app/cadencias",
       "/app/imports",
       "/app/settings/tenant/pipelines",
       "/app/proposals",

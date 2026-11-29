@@ -22,6 +22,14 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { sePropostasDesligadas } from "@/lib/propostas/porta";
 import { resolverAvisoDeRevisaoSeProntaOuEncerrada } from "@/lib/propostas/aviso-de-revisao";
+import {
+  podeVerCustosMargem,
+  resolvePapelVisibilidade,
+} from "@/lib/metrikgraf/orcamentos/visibilidade";
+import {
+  propostaVinculadaAMetrikGraf,
+  sincronizarOrcamentoAposEnvioProposta,
+} from "@/lib/metrikgraf/integracao/propostaHooks";
 
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
@@ -46,13 +54,33 @@ export async function POST(_req: NextRequest, ctx: Ctx): Promise<Response> {
   if (supportDenied) return supportDenied;
 
   const requestId = randomUUID();
-  const authz = await requireRole("manager", { requestId, resource: "crm_proposals" });
-  if (!authz.ok) return authz.response;
+  const { id } = await ctx.params;
+  const admin = createAdminClient();
+
+  const agentAuthz = await requireRole("agent", { requestId, resource: "crm_proposals" });
+  if (!agentAuthz.ok) return agentAuthz.response;
+
+  let authz = agentAuthz;
+  const papelVisibilidade = resolvePapelVisibilidade({
+    role: agentAuthz.org.role,
+    isPlatformAdmin: agentAuthz.user.is_platform_admin,
+    support: agentAuthz.user.support,
+  });
+  if (!podeVerCustosMargem(papelVisibilidade)) {
+    const ehPropostaGrafica = await propostaVinculadaAMetrikGraf(
+      admin,
+      agentAuthz.org.orgId,
+      id,
+    );
+    if (!ehPropostaGrafica) {
+      const mgrAuthz = await requireRole("manager", { requestId, resource: "crm_proposals" });
+      if (!mgrAuthz.ok) return mgrAuthz.response;
+      authz = mgrAuthz;
+    }
+  }
   const desligada = await sePropostasDesligadas(authz.org.orgId, requestId);
   if (desligada) return desligada;
   const t = (texto: string) => traduzir(texto, authz.user.idioma);
-  const { id } = await ctx.params;
-  const admin = createAdminClient();
 
   const { data: proposta } = await admin
     .from("crm_proposals")
@@ -424,6 +452,26 @@ export async function POST(_req: NextRequest, ctx: Ctx): Promise<Response> {
   }
   // Proposta órfã (lead_id nulo — D10): não há negócio para atualizar nem
   // atividade para gravar; a proposta ainda vira `enviada` normalmente.
+
+  // Sincronização MetrikGraf: marca orçamento vinculado com `enviado_whatsapp_em`
+  // e avança o negócio para Acompanhar Proposta com `metrikgraf_sync` (best-effort
+  // pós-envio para nunca transformar um envio WhatsApp já entregue em 500).
+  try {
+    await sincronizarOrcamentoAposEnvioProposta(admin, {
+      organizationId: authz.org.orgId,
+      userId: authz.user.id,
+      proposalId: propostaAlvo.id,
+      leadId: proposta.lead_id ?? null,
+      requestId,
+      idioma: authz.user.idioma,
+    });
+  } catch (erro) {
+    logger.warn("proposal.send: sincronização com orçamento MetrikGraf falhou sem bloquear o envio", {
+      organizationId: authz.org.orgId,
+      propostaId: propostaAlvo.id,
+      erro: erro instanceof Error ? erro.message : String(erro),
+    });
+  }
 
   void audit({
     action: "proposal.sent", actorUserId: authz.user.id, organizationId: authz.org.orgId,

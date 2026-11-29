@@ -1,0 +1,601 @@
+"use client";
+
+import React, { useMemo } from "react";
+import { Calculator, Plus, Trash2 } from "lucide-react";
+import { NumericInput } from "@/components/metrikgraf/ui/NumericInput";
+import { useT } from "@/hooks/i18n/useT";
+import {
+  resolveSubstrateFamily,
+  SUBSTRATE_FAMILIES,
+  type SubstrateFamilyId,
+} from "@/lib/metrikgraf/catalog/categories";
+import {
+  formatDimensionsLabel,
+  inferSubstrateProfileName,
+  inferSubstrateSpec,
+  readExtraVariationsFromSubstrate,
+  type SubstrateVariationItem,
+} from "@/lib/metrikgraf/catalog/substrateVariations";
+import { formatBRL, formatNumberBR } from "@/lib/metrikgraf/format";
+import {
+  CheckboxField,
+  CurrencyField,
+  FichaActions,
+  FichaHeader,
+  FieldGroupLabel,
+  NumericField,
+  PercentField,
+  PresetImportBar,
+  SectionCard,
+  SelectField,
+  TextField,
+} from "./CadastrosShared";
+import {
+  createSubstrateDefaultsForFamily,
+  FAMILY_COLORS,
+  type PresetCatalogItem,
+  type SubstrateRecord,
+} from "./types";
+
+function getNum(obj: Record<string, unknown>, key: string, fallback = 0): number {
+  const v = obj[key];
+  return typeof v === "number" && Number.isFinite(v) ? v : Number(v ?? fallback) || fallback;
+}
+
+function getBool(obj: Record<string, unknown>, key: string, fallback = false): boolean {
+  const v = obj[key];
+  return typeof v === "boolean" ? v : fallback;
+}
+
+export function FichaSubstrato({
+  substrate,
+  presets,
+  saving,
+  onChange,
+  onSave,
+  onDuplicate,
+  onDelete,
+  onImportPreset,
+  onOpenPresetModal,
+}: {
+  substrate: SubstrateRecord;
+  presets: PresetCatalogItem[];
+  saving: boolean;
+  onChange: (next: SubstrateRecord) => void;
+  onSave: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onImportPreset: (preset: PresetCatalogItem) => void;
+  onOpenPresetModal: () => void;
+}) {
+  const t = useT();
+  const familia = resolveSubstrateFamily(substrate.categoria);
+  const familyMeta = SUBSTRATE_FAMILIES.find((f) => f.id === familia)!;
+  const badgeColor = FAMILY_COLORS[familia] ?? "var(--crm-accent)";
+  const regras = (substrate.regras_calculo_json ?? {}) as Record<string, unknown>;
+
+  const setRegra = (key: string, val: unknown) => {
+    onChange({
+      ...substrate,
+      regras_calculo_json: { ...regras, [key]: val },
+    });
+  };
+
+  const handleCategoryChange = (nextFam: SubstrateFamilyId) => {
+    const def = createSubstrateDefaultsForFamily(nextFam);
+    onChange({
+      ...substrate,
+      categoria: nextFam,
+      formato_tipo: def.formato_tipo,
+      sentido_fibra: def.sentido_fibra,
+      unidade_compra: def.unidade_compra,
+      unidade_consumo: def.unidade_consumo,
+      fator_conversao: def.fator_conversao,
+      aceita_retalho_util: def.aceita_retalho_util,
+      regras_calculo_json: def.regras_calculo_json,
+    });
+  };
+
+  const custoPorConsumo = useMemo(() => {
+    const conv = Math.max(0.0001, substrate.fator_conversao);
+    return substrate.custo_unitario / conv;
+  }, [substrate.custo_unitario, substrate.fator_conversao]);
+
+  const areaChapaM2 = useMemo(() => {
+    if (substrate.largura_mm <= 0 || substrate.altura_mm <= 0) return 0;
+    return (substrate.largura_mm / 1000) * (substrate.altura_mm / 1000);
+  }, [substrate.largura_mm, substrate.altura_mm]);
+
+  const perfilNome =
+    typeof regras.perfil_nome === "string" && regras.perfil_nome.trim()
+      ? regras.perfil_nome
+      : inferSubstrateProfileName(substrate);
+  const variacaoSpec =
+    typeof regras.variacao_especificacao === "string" && regras.variacao_especificacao.trim()
+      ? regras.variacao_especificacao
+      : inferSubstrateSpec(substrate);
+  const extraVariations = useMemo(
+    () => readExtraVariationsFromSubstrate(substrate),
+    [substrate]
+  );
+
+  const saveVariations = (nextList: SubstrateVariationItem[]) => {
+    setRegra("variacoes_extras", nextList);
+  };
+
+  const handleAddVariation = () => {
+    const newVar: SubstrateVariationItem = {
+      id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      especificacao: variacaoSpec,
+      formatoLabel: formatDimensionsLabel({
+        formatoTipo: substrate.formato_tipo,
+        larguraMm: substrate.largura_mm,
+        alturaMm: substrate.altura_mm,
+      }),
+      larguraMm: substrate.largura_mm,
+      alturaMm: substrate.altura_mm,
+      gramaturaG: substrate.gramatura_g,
+      espessuraMm: substrate.espessura_mm,
+      custoUnitario: substrate.custo_unitario,
+      unidadeCompra: substrate.unidade_compra,
+      unidadeConsumo: substrate.unidade_consumo,
+      fatorConversao: substrate.fator_conversao,
+      estoqueAtual: 0,
+      ativo: true,
+    };
+    saveVariations([...extraVariations, newVar]);
+  };
+
+  const handleUpdateVariation = (id: string, patch: Partial<SubstrateVariationItem>) => {
+    saveVariations(
+      extraVariations.map((v) => {
+        if (v.id !== id) return v;
+        const merged = { ...v, ...patch };
+        merged.formatoLabel = formatDimensionsLabel({
+          formatoTipo: substrate.formato_tipo,
+          larguraMm: merged.larguraMm,
+          alturaMm: merged.alturaMm,
+        });
+        return merged;
+      })
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      <FichaHeader
+        title={t("Ficha Técnica Dinâmica (Por Tipo)")}
+        categoryLabel={t(familyMeta.label)}
+        badgeColor={badgeColor}
+        isNew={substrate.isNew}
+        presetCode={substrate.preset_origem_codigo}
+        ativo={substrate.ativo}
+        onToggleAtivo={() => onChange({ ...substrate, ativo: !substrate.ativo })}
+      />
+
+      <PresetImportBar
+        presets={presets}
+        activeFamilia={familia}
+        currentCodigo={substrate.preset_origem_codigo}
+        onSelectPreset={onImportPreset}
+        onOpenModal={onOpenPresetModal}
+      />
+
+      <SectionCard>
+        <FieldGroupLabel label={t("Identificação & Formato de Estoque")} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <TextField
+            label={t("Nome do Substrato / Material")}
+            value={substrate.nome}
+            onChange={(nome) => onChange({ ...substrate, nome })}
+            colSpan={2}
+          />
+          <TextField
+            label={t("Perfil / Família Base (ex.: Papel Couché)")}
+            value={perfilNome}
+            onChange={(val) => setRegra("perfil_nome", val)}
+            placeholder={t("Agrupa variações no orçamento")}
+          />
+          <TextField
+            label={t("Variação / Gramatura Padrão (ex.: 170g, 3mm)")}
+            value={variacaoSpec}
+            onChange={(val) => setRegra("variacao_especificacao", val)}
+            placeholder="Ex.: 90g, 115g, 440g..."
+          />
+          <SelectField
+            label={t("Categoria (6 Famílias)")}
+            value={familia}
+            onChange={(val) => handleCategoryChange(val as SubstrateFamilyId)}
+            options={SUBSTRATE_FAMILIES.map((f) => ({ value: f.id, label: t(f.label) }))}
+          />
+          <SelectField
+            label={t("Formato de Estoque")}
+            value={substrate.formato_tipo}
+            onChange={(val) =>
+              onChange({
+                ...substrate,
+                formato_tipo: val as SubstrateRecord["formato_tipo"],
+              })
+            }
+            options={[
+              { value: "folha", label: t("Folha Plana (Papel / Cartão)") },
+              { value: "chapa", label: t("Chapa / Barra (ACM / PVC / MDF / Metalon)") },
+              { value: "bobina", label: t("Bobina / Rolo Contínuo (Vinil / Lona / Tecido)") },
+            ]}
+          />
+        </div>
+      </SectionCard>
+
+      <SectionCard>
+        {familia === "papeis" && (
+          <>
+            <FieldGroupLabel
+              label={t("Papéis & Cartões (Dimensão, Gramatura & Fibra)")}
+              badge={areaChapaM2 > 0 ? `${formatNumberBR(areaChapaM2, 2, 3)} m²/fl` : undefined}
+            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Largura Folha (mm)")} value={substrate.largura_mm} min={1} onValueChange={(v) => onChange({ ...substrate, largura_mm: v })} />
+              <NumericField label={t("Altura Folha (mm)")} value={substrate.altura_mm} min={0} onValueChange={(v) => onChange({ ...substrate, altura_mm: v })} />
+              <NumericField label={t("Gramatura (g/m²)")} value={substrate.gramatura_g} min={0} onValueChange={(v) => onChange({ ...substrate, gramatura_g: v })} />
+              <NumericField label={t("Espessura (mm)")} value={substrate.espessura_mm} min={0} step={0.01} onValueChange={(v) => onChange({ ...substrate, espessura_mm: v })} />
+              <SelectField
+                label={t("Sentido da Fibra")}
+                value={substrate.sentido_fibra}
+                onChange={(val) => onChange({ ...substrate, sentido_fibra: val as SubstrateRecord["sentido_fibra"] })}
+                options={[
+                  { value: "longa", label: t("Fibra Longa (altura)") },
+                  { value: "curta", label: t("Fibra Curta (largura)") },
+                  { value: "livre", label: t("Livre / Sem restrição") },
+                ]}
+              />
+              <SelectField
+                label={t("Origem")}
+                value={substrate.origem}
+                onChange={(origem) => onChange({ ...substrate, origem })}
+                options={[
+                  { value: "Nacional", label: t("Nacional") },
+                  { value: "Importado", label: t("Importado") },
+                ]}
+              />
+            </div>
+          </>
+        )}
+
+        {familia === "bobinas_vinis" && (
+          <>
+            <FieldGroupLabel
+              label={t("Bobina / Vinil / Lona (Boca Útil & Comprimento)")}
+              badge={areaChapaM2 > 0 ? `${t("Rolo =")} ${formatNumberBR(areaChapaM2, 2, 2)} m²` : undefined}
+            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Boca / Largura (mm)")} value={substrate.largura_mm} min={1} onValueChange={(v) => onChange({ ...substrate, largura_mm: v })} />
+              <NumericField
+                label={t("Comprimento Rolo (mm)")}
+                hint={`${formatNumberBR(substrate.altura_mm / 1000, 1, 1)} m`}
+                value={substrate.altura_mm}
+                min={0}
+                step={1000}
+                onValueChange={(v) => onChange({ ...substrate, altura_mm: v })}
+              />
+              <NumericField label={t("Espessura (mm)")} value={substrate.espessura_mm} min={0} step={0.01} onValueChange={(v) => onChange({ ...substrate, espessura_mm: v })} />
+              <NumericField label={t("Gramatura Lona (g/m²)")} value={substrate.gramatura_g} min={0} onValueChange={(v) => onChange({ ...substrate, gramatura_g: v })} />
+              <NumericField label={t("Perda Inicial Ponta (cm)")} value={getNum(regras, "perda_inicial_cm", 20)} min={0} onValueChange={(v) => setRegra("perda_inicial_cm", v)} />
+              <SelectField
+                label={t("Origem")}
+                value={substrate.origem}
+                onChange={(origem) => onChange({ ...substrate, origem })}
+                options={[
+                  { value: "Nacional", label: t("Nacional") },
+                  { value: "Importado", label: t("Importado") },
+                ]}
+              />
+            </div>
+          </>
+        )}
+
+        {(familia === "chapas_rigidas" || familia === "madeiras") && (
+          <>
+            <FieldGroupLabel
+              label={
+                familia === "madeiras"
+                  ? t("Madeiras / MDF (Chapa & Usinagem)")
+                  : t("Chapas Rígidas (PVC / Acrílico / PS)")
+              }
+              badge={areaChapaM2 > 0 ? `${formatNumberBR(areaChapaM2, 2, 2)} m²/chapa` : undefined}
+            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Largura Chapa (mm)")} value={substrate.largura_mm} min={1} onValueChange={(v) => onChange({ ...substrate, largura_mm: v })} />
+              <NumericField label={t("Altura Chapa (mm)")} value={substrate.altura_mm} min={0} onValueChange={(v) => onChange({ ...substrate, altura_mm: v })} />
+              <NumericField label={t("Espessura (mm)")} value={substrate.espessura_mm} min={0} step={0.5} onValueChange={(v) => onChange({ ...substrate, espessura_mm: v })} />
+              <NumericField label={t("Peso Chapa (kg)")} value={substrate.peso_kg} min={0} step={0.5} onValueChange={(v) => onChange({ ...substrate, peso_kg: v })} />
+              <NumericField label={t("Margem Borda Aspire (mm)")} value={getNum(regras, "margem_chapa_mm", 15)} min={0} onValueChange={(v) => setRegra("margem_chapa_mm", v)} />
+              <NumericField label={t("Alívio Fresa / Kerf (mm)")} value={getNum(regras, "alivio_fresa_mm", 9)} min={0} step={0.5} onValueChange={(v) => setRegra("alivio_fresa_mm", v)} />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <CheckboxField
+                label={t("Compatível Router CNC")}
+                checked={getBool(regras, "compativel_router", true)}
+                onChange={(c) => setRegra("compativel_router", c)}
+              />
+              <CheckboxField
+                label={t("Compatível Laser CO2")}
+                checked={getBool(regras, "compativel_laser", familia === "madeiras")}
+                onChange={(c) => setRegra("compativel_laser", c)}
+              />
+            </div>
+          </>
+        )}
+
+        {familia === "fachadas_metalon" && (
+          <>
+            <FieldGroupLabel
+              label={t("Materiais p/ Fachadas (ACM, Metalon & Perfis)")}
+              badge={areaChapaM2 > 0 ? `${formatNumberBR(areaChapaM2, 2, 2)} m²` : undefined}
+            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <NumericField label={t("Largura / Perfil (mm)")} value={substrate.largura_mm} min={1} onValueChange={(v) => onChange({ ...substrate, largura_mm: v })} />
+              <NumericField
+                label={t("Altura / Compr. (mm)")}
+                hint={`${formatNumberBR(substrate.altura_mm / 10, 0, 0)} cm`}
+                value={substrate.altura_mm}
+                min={0}
+                onValueChange={(v) => onChange({ ...substrate, altura_mm: v })}
+              />
+              <NumericField label={t("Espessura (mm)")} value={substrate.espessura_mm} min={0} step={0.1} onValueChange={(v) => onChange({ ...substrate, espessura_mm: v })} />
+              <NumericField label={t("Peso Unitário (kg)")} value={substrate.peso_kg} min={0} step={0.5} onValueChange={(v) => onChange({ ...substrate, peso_kg: v })} />
+              <NumericField label={t("Lâmina Alumínio (mm)")} value={getNum(regras, "espessura_aluminio_mm", 0.21)} min={0} step={0.01} onValueChange={(v) => setRegra("espessura_aluminio_mm", v)} />
+              <NumericField label={t("Aba V-Groove Padrão (mm)")} value={getNum(regras, "aba_vgroove_padrao_mm", 40)} min={0} onValueChange={(v) => setRegra("aba_vgroove_padrao_mm", v)} />
+            </div>
+            <CheckboxField
+              label={t("Habilitar Bandeja ACM / Dobra V-Groove + Encaixe Metalon")}
+              sublabel={t("Permite cálculo automático de bandeja vertical-first e estrutura metálica no orçamento.")}
+              checked={getBool(regras, "permite_bandeja_acm", true)}
+              onChange={(c) => setRegra("permite_bandeja_acm", c)}
+            />
+          </>
+        )}
+
+        {familia === "tecidos_outros" && (
+          <>
+            <FieldGroupLabel label={t("Tecidos, Canvas & Brindes")} />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <NumericField label={t("Largura (mm)")} value={substrate.largura_mm} min={1} onValueChange={(v) => onChange({ ...substrate, largura_mm: v })} />
+              <NumericField label={t("Comprimento (mm)")} value={substrate.altura_mm} min={0} onValueChange={(v) => onChange({ ...substrate, altura_mm: v })} />
+              <NumericField label={t("Gramatura (g/m²)")} value={substrate.gramatura_g} min={0} onValueChange={(v) => onChange({ ...substrate, gramatura_g: v })} />
+              <PercentField label={t("Encolhimento Térmico")} step={0.5} value={getNum(regras, "encolhimento_termico_pct", 2)} onValueChange={(v) => setRegra("encolhimento_termico_pct", v)} />
+            </div>
+          </>
+        )}
+      </SectionCard>
+
+      <SectionCard>
+        <FieldGroupLabel label={t("Compra → Consumo, Custos & Conversão")} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <SelectField
+            label={t("Unidade de Compra")}
+            value={substrate.unidade_compra}
+            onChange={(unidade_compra) => onChange({ ...substrate, unidade_compra })}
+            options={[
+              { value: "folha", label: t("Folha") },
+              { value: "resma", label: t("Resma (500 fls)") },
+              { value: "milheiro", label: t("Milheiro (1.000 fls)") },
+              { value: "chapa", label: t("Chapa") },
+              { value: "rolo", label: t("Rolo / Bobina") },
+              { value: "barra", label: t("Barra 6m") },
+              { value: "m2", label: "m²" },
+              { value: "unidade", label: t("Unidade") },
+            ]}
+          />
+          <SelectField
+            label={t("Unidade de Consumo (Motor)")}
+            value={substrate.unidade_consumo}
+            onChange={(unidade_consumo) => onChange({ ...substrate, unidade_consumo })}
+            options={[
+              { value: "folha", label: t("folha") },
+              { value: "chapa", label: t("chapa") },
+              { value: "m2", label: "m²" },
+              { value: "metro_linear", label: t("metro_linear") },
+              { value: "unidade", label: t("unidade") },
+            ]}
+          />
+          <div>
+            <NumericField
+              label={t("Fator de Conversão")}
+              value={substrate.fator_conversao}
+              min={0.0001}
+              step={1}
+              onValueChange={(v) => onChange({ ...substrate, fator_conversao: v })}
+            />
+            {substrate.formato_tipo === "bobina" && substrate.unidade_compra === "rolo" && areaChapaM2 > 0 && (
+              <button
+                type="button"
+                onClick={() => onChange({ ...substrate, fator_conversao: Math.round(areaChapaM2 * 100) / 100 })}
+                className="mt-1 inline-flex items-center gap-1 text-[10.5px] font-semibold"
+                style={{ color: "var(--crm-accent)" }}
+              >
+                <Calculator className="h-3 w-3" />
+                {t("Aplicar")} {formatNumberBR(areaChapaM2, 2, 2)} m² {t("do rolo")}
+              </button>
+            )}
+          </div>
+          <CurrencyField
+            label={`${t("Custo Compra")} / ${substrate.unidade_compra}`}
+            value={substrate.custo_unitario}
+            step={0.1}
+            onValueChange={(v) => onChange({ ...substrate, custo_unitario: v })}
+          />
+          <PercentField
+            label={t("Perda Técnica")}
+            step={0.5}
+            value={substrate.perda_tecnica_pct}
+            onValueChange={(v) => onChange({ ...substrate, perda_tecnica_pct: v })}
+          />
+          <div
+            className="flex flex-col justify-center rounded-lg border px-3 py-2"
+            style={{ backgroundColor: "var(--crm-accent-soft)", borderColor: "var(--crm-accent)" }}
+          >
+            <span className="text-[10px] font-semibold" style={{ color: "var(--crm-accent)" }}>
+              {t("Custo Consumo")} ({substrate.unidade_consumo})
+            </span>
+            <span className="font-mono text-sm font-bold tabular-nums" style={{ color: "var(--crm-text)" }}>
+              {formatBRL(custoPorConsumo)}
+            </span>
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <FieldGroupLabel
+            label={t("Variações de Gramatura, Tamanhos & Preços")}
+            badge={`${extraVariations.length + 1} ${extraVariations.length === 0 ? t("opção") : t("opções")}`}
+          />
+          <button
+            type="button"
+            onClick={handleAddVariation}
+            className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-bold transition hover:opacity-90"
+            style={{ backgroundColor: "var(--crm-accent)", color: "var(--crm-accent-fg)" }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t("Adicionar Variação")}
+          </button>
+        </div>
+
+        <p className="text-[11px]" style={{ color: "var(--crm-text-muted)" }}>
+          {t("No orçamento, ao selecionar")} <strong>{perfilNome}</strong>{" "}
+          {t("+ gramatura/espessura, o motor testa automaticamente todos os tamanhos cadastrados aqui para escolher o melhor nesting.")}
+        </p>
+
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+          style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border)" }}
+        >
+          <div>
+            <span className="font-bold">{variacaoSpec}</span>{" "}
+            <span style={{ color: "var(--crm-text-muted)" }}>
+              •{" "}
+              {formatDimensionsLabel({
+                formatoTipo: substrate.formato_tipo,
+                larguraMm: substrate.largura_mm,
+                alturaMm: substrate.altura_mm,
+              })}
+            </span>
+          </div>
+          <span className="font-mono font-bold" style={{ color: "var(--crm-accent)" }}>
+            {t("Principal:")} {formatBRL(substrate.custo_unitario)}/{substrate.unidade_consumo}
+          </span>
+        </div>
+
+        {extraVariations.length > 0 && (
+          <div className="space-y-2">
+            {extraVariations.map((v) => (
+              <div
+                key={v.id}
+                className="grid grid-cols-2 items-end gap-2 rounded-xl border p-2.5 text-xs sm:grid-cols-12"
+                style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border)" }}
+              >
+                <div className="col-span-2 sm:col-span-3">
+                  <label className="mb-0.5 block text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
+                    {t("Gramatura / Espessura")}
+                  </label>
+                  <input
+                    type="text"
+                    value={v.especificacao}
+                    onChange={(e) => handleUpdateVariation(v.id, { especificacao: e.target.value })}
+                    placeholder="Ex.: 90g, 115g"
+                    className="h-8 w-full rounded-lg border px-2 text-xs font-bold outline-hidden"
+                    style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-0.5 block text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
+                    {t("Largura (mm)")}
+                  </label>
+                  <NumericInput
+                    min={10}
+                    value={v.larguraMm}
+                    onValueChange={(larguraMm) => handleUpdateVariation(v.id, { larguraMm })}
+                    className="h-8 w-full rounded-lg border px-2 text-xs font-bold outline-hidden"
+                    style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-0.5 block text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
+                    {substrate.formato_tipo === "bobina" ? t("Rolo (mm)") : t("Altura (mm)")}
+                  </label>
+                  <NumericInput
+                    min={0}
+                    value={v.alturaMm}
+                    onValueChange={(alturaMm) => handleUpdateVariation(v.id, { alturaMm })}
+                    className="h-8 w-full rounded-lg border px-2 text-xs font-bold outline-hidden"
+                    style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-0.5 block text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
+                    {t("Gramatura g/m²")}
+                  </label>
+                  <NumericInput
+                    min={0}
+                    value={v.gramaturaG}
+                    onValueChange={(gramaturaG) => handleUpdateVariation(v.id, { gramaturaG })}
+                    className="h-8 w-full rounded-lg border px-2 text-xs font-bold outline-hidden"
+                    style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-0.5 block text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
+                    {t("Preço (R$)")}
+                  </label>
+                  <NumericInput
+                    step={0.05}
+                    min={0}
+                    value={v.custoUnitario}
+                    onValueChange={(custoUnitario) => handleUpdateVariation(v.id, { custoUnitario })}
+                    className="h-8 w-full rounded-lg border px-2 text-xs font-bold outline-hidden"
+                    style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+                  />
+                </div>
+                <div className="flex justify-end sm:col-span-1">
+                  <button
+                    type="button"
+                    onClick={() => saveVariations(extraVariations.filter((row) => row.id !== v.id))}
+                    className="rounded-lg p-1.5"
+                    style={{ color: "var(--crm-coral-fg)" }}
+                    title={t("Remover variação")}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </SectionCard>
+
+      <SectionCard>
+        <FieldGroupLabel label={t("Estoque & Banco de Retalho Útil")} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <NumericField label={t("Estoque Atual")} value={substrate.estoque_atual} min={0} onValueChange={(v) => onChange({ ...substrate, estoque_atual: v })} />
+          <NumericField label={t("Estoque Mínimo (Alerta)")} value={substrate.estoque_minimo} min={0} onValueChange={(v) => onChange({ ...substrate, estoque_minimo: v })} />
+          <NumericField label={t("Retalho Mín. W (mm)")} value={substrate.retalho_min_w_mm} min={0} onValueChange={(v) => onChange({ ...substrate, retalho_min_w_mm: v })} />
+          <NumericField label={t("Retalho Mín. H (mm)")} value={substrate.retalho_min_h_mm} min={0} onValueChange={(v) => onChange({ ...substrate, retalho_min_h_mm: v })} />
+        </div>
+        <CheckboxField
+          label={t("Aceita Cadastro de Retalho Útil no Estoque")}
+          sublabel={t("Quando ativo, sobras maiores que a dimensão mínima acima geram saldo reaproveitável na O.S.")}
+          checked={substrate.aceita_retalho_util}
+          onChange={(aceita_retalho_util) => onChange({ ...substrate, aceita_retalho_util })}
+        />
+      </SectionCard>
+
+      <FichaActions
+        isNew={substrate.isNew}
+        saving={saving}
+        onSave={onSave}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+      />
+    </div>
+  );
+}

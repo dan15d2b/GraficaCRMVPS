@@ -250,13 +250,14 @@ async function request<T>(
   opts: RequestOpts = {},
 ): Promise<T> {
   const requestId = randomId();
+  const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
   const headers: Record<string, string> = {
     Accept: "application/json",
     "X-Request-Id": requestId,
     ...(opts.headers ?? {}),
   };
 
-  if (body !== undefined && body !== null) {
+  if (body !== undefined && body !== null && !isFormData) {
     headers["Content-Type"] ??= "application/json";
   }
 
@@ -270,7 +271,11 @@ async function request<T>(
   }
 
   const serializedBody =
-    body === undefined || body === null ? undefined : JSON.stringify(body);
+    body === undefined || body === null
+      ? undefined
+      : isFormData
+        ? (body as FormData)
+        : JSON.stringify(body);
   const timeoutMs =
     opts.timeoutMs ?? (MUTATING_METHODS.has(method) ? MUTATION_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
 
@@ -425,6 +430,9 @@ export const apiClient = {
   },
   post<T>(path: string, body: unknown, opts?: RequestOpts): Promise<T> {
     return request<T>("POST", path, body, opts);
+  },
+  postForm<T>(path: string, formData: FormData, opts?: RequestOpts): Promise<T> {
+    return request<T>("POST", path, formData, opts);
   },
   patch<T>(path: string, body: unknown, opts?: RequestOpts): Promise<T> {
     return request<T>("PATCH", path, body, opts);

@@ -61,6 +61,11 @@ import { ehCorrecaoDeMovimentoDaIa } from "@/lib/leads/correcao-humana";
 import { ocultarProvaMetaNaResposta, removerProvaMetaLeadSubmitted } from "@/lib/leads/prova-meta-lead-submitted";
 import { ehRecusaDaVisibilidadeDoFunil } from "@/lib/leads/recusa-da-visibilidade";
 import { posicaoDeEntradaNaEtapa } from "@/lib/kanban/entrada-na-etapa";
+import { logger } from "@/lib/logger";
+import {
+  tratarPerdaNegocioGrafica,
+  validarTravaEtapaGrafica,
+} from "@/lib/metrikgraf/integracao/travasFunil";
 
 type SB = SupabaseClient;
 
@@ -596,7 +601,8 @@ export async function createLeadHandler(
   // Validate stage belongs to pipeline within active org.
   const { data: stage, error: stageErr } = await supabase
     .from("crm_stages")
-    .select("id, pipeline_id, organization_id")
+    .select("id, pipeline_id, organization_id, name, slug, is_won, is_lost")
+    .eq("organization_id", ctx.organization_id)
     .eq("id", input.stage_id)
     .maybeSingle();
 
@@ -619,6 +625,22 @@ export async function createLeadHandler(
       undefined,
       ctx.requestId,
       traduzir("Stage não pertence ao pipeline informado.", ctx.idioma ?? "pt-BR"),
+    );
+  }
+
+  const travaCriacao = await validarTravaEtapaGrafica(
+    supabase,
+    ctx.organization_id,
+    null,
+    stage as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
+  );
+  if (!travaCriacao.ok) {
+    throw new ApiError(
+      422,
+      travaCriacao.code,
+      undefined,
+      ctx.requestId,
+      traduzir(travaCriacao.message, ctx.idioma ?? "pt-BR"),
     );
   }
 
@@ -1099,6 +1121,49 @@ export async function updateLeadHandler(
   // O filtro entra AQUI TAMBÉM, e não só no SELECT acima: entre ler e escrever
   // há uma janela, e defesa que depende de uma leitura anterior é defesa que
   // some quando alguém reordena o código.
+  // Sem `stage_id` no UpdateLeadInput oficial (vai por /move), mas guardamos contra
+  // chamadas internas que enviem `stage_id` em PATCH.
+  const maybeStageId = (input as UpdateLeadInput & { stage_id?: unknown }).stage_id;
+  let targetStageIsLost = false;
+  if (typeof maybeStageId === "string" && maybeStageId && maybeStageId !== existing.stage_id) {
+    const { data: targetStage, error: targetStageErr } = await supabase
+      .from("crm_stages")
+      .select("id, organization_id, name, slug, is_won, is_lost")
+      .eq("organization_id", ctx.organization_id)
+      .eq("id", maybeStageId)
+      .maybeSingle();
+
+    if (targetStageErr) {
+      throw new ApiError(500, "internal_error", undefined, ctx.requestId, targetStageErr.message);
+    }
+    if (!targetStage) {
+      throw new ApiError(
+        404,
+        "not_found",
+        undefined,
+        ctx.requestId,
+        traduzir("Stage não encontrado.", ctx.idioma ?? "pt-BR"),
+      );
+    }
+
+    targetStageIsLost = Boolean((targetStage as { is_lost?: boolean }).is_lost);
+    const trava = await validarTravaEtapaGrafica(
+      supabase,
+      ctx.organization_id,
+      leadId,
+      targetStage as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
+    );
+    if (!trava.ok) {
+      throw new ApiError(
+        422,
+        trava.code,
+        undefined,
+        ctx.requestId,
+        traduzir(trava.message, ctx.idioma ?? "pt-BR"),
+      );
+    }
+  }
+
   const tagServiceOrigin = input.tags !== undefined
     ? ctx.serviceOrigin ?? await observeServiceOrigin(createAdminClient(), ctx.organization_id, input.contact_id ?? existing.contact_id)
     : null;
@@ -1124,6 +1189,21 @@ export async function updateLeadHandler(
       ctx.requestId,
       traduzir("Lead não encontrado.", ctx.idioma ?? "pt-BR"),
     );
+  }
+
+  if (
+    ((updated as { status?: string }).status === "lost" || targetStageIsLost) &&
+    (existing as { status?: string }).status !== "lost"
+  ) {
+    try {
+      await tratarPerdaNegocioGrafica(supabase, ctx.organization_id, leadId);
+    } catch (erro) {
+      logger.warn("lead.updateHandler: falha ao sincronizar perda com orçamento/O.S.", {
+        organizationId: ctx.organization_id,
+        leadId,
+        erro: erro instanceof Error ? erro.message : String(erro),
+      });
+    }
   }
 
   // O MERGE ATÔMICO. `updated` já provou que o lead existe e é da organização,
@@ -1332,6 +1412,8 @@ export interface MoveLeadAdminInput {
    * (issue #1536) — espelho do `lost_reason`, mesma disciplina de escrita.
    */
   won_reason?: string | null;
+  /** Marcador anti-loop para movimentações disparadas pelo motor MetrikGraf. */
+  origem_sincronizacao?: "metrikgraf_sync";
 }
 
 export async function moveLeadHandler(
@@ -1367,7 +1449,7 @@ export async function moveLeadHandler(
 
   const { data: stage, error: stageErr } = await supabase
     .from("crm_stages")
-    .select("id, pipeline_id, organization_id, name, is_lost, is_won")
+    .select("id, pipeline_id, organization_id, name, slug, is_lost, is_won")
     .eq("id", input.to_stage_id)
     .maybeSingle();
   if (stageErr) {
@@ -1464,6 +1546,25 @@ export async function moveLeadHandler(
   // é "mesma etapa" — quem sabe é quem lê a etapa atual ao lado do destino.
   const mesmaEtapa = stage.id === lead.stage_id;
 
+  if (!mesmaEtapa) {
+    const travaGrafica = await validarTravaEtapaGrafica(
+      supabase,
+      ctx.organization_id,
+      leadId,
+      stage as { id?: string; name?: string | null; slug?: string | null; is_won?: boolean; is_lost?: boolean },
+      { origemSincronizacao: input.origem_sincronizacao },
+    );
+    if (!travaGrafica.ok) {
+      throw new ApiError(
+        422,
+        travaGrafica.code,
+        undefined,
+        ctx.requestId,
+        traduzir(travaGrafica.message, ctx.idioma ?? "pt-BR"),
+      );
+    }
+  }
+
   // ── OS CAMPOS OBRIGATÓRIOS (issue #1536) ────────────────────────────────────
   //
   // Este handler é o escritor de etapa de TODOS os clientes que não são o board
@@ -1557,6 +1658,18 @@ export async function moveLeadHandler(
     );
   }
 
+  if (stage.is_lost && (lead as { status?: string }).status !== "lost") {
+    try {
+      await tratarPerdaNegocioGrafica(supabase, lead.organization_id, leadId);
+    } catch (erro) {
+      logger.warn("lead.moveHandler: falha ao sincronizar perda com orçamento/O.S.", {
+        organizationId: lead.organization_id,
+        leadId,
+        erro: erro instanceof Error ? erro.message : String(erro),
+      });
+    }
+  }
+
   const a = actorAuditPayload(ctx.actor);
   await createAdminClient()
     .rpc("emit_event", {
@@ -1574,7 +1687,13 @@ export async function moveLeadHandler(
         // aqui. Ler a releitura do fim seria amarrar este evento à ordem dela.
         status: (updated as { status: string }).status,
       },
-      p_metadata: { request_id: ctx.requestId, ...a.metadataActor },
+      p_metadata: {
+        request_id: ctx.requestId,
+        ...a.metadataActor,
+        ...(input.origem_sincronizacao
+          ? { origem_sincronizacao: input.origem_sincronizacao }
+          : {}),
+      },
       p_organization_id: lead.organization_id,
     })
     .then(({ error }) => {
@@ -1729,6 +1848,9 @@ export async function moveLeadHandler(
       to_stage_id: input.to_stage_id,
       position_in_stage: position,
       ...(input.reason ? { reason: input.reason } : {}),
+      ...(input.origem_sincronizacao
+        ? { origem_sincronizacao: input.origem_sincronizacao }
+        : {}),
     },
   });
 
