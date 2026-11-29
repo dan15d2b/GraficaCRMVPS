@@ -3,21 +3,14 @@
 import React from "react";
 import { NumericInput } from "@/components/metrikgraf/ui/NumericInput";
 import { useT } from "@/hooks/i18n/useT";
-import { calcularEstruturaMetalon, type ResultadoEstruturaMetalon } from "@/lib/metrikgraf/engine";
+import type { ResultadoEstruturaMetalon } from "@/lib/metrikgraf/engine";
 import { formatBRL } from "@/lib/metrikgraf/format";
+import {
+  computarEstruturaMetalon,
+  type EstruturaMetalonUiConfig,
+} from "@/lib/metrikgraf/orcamentos/telemetria";
 
-export interface EstruturaMetalonUiConfig {
-  enabled: boolean;
-  perfilLarguraMm: number;
-  perfilAlturaMm: number;
-  profundidadeCm: number;
-  espacamentoVerticalMaxCm: number;
-  montantesOverride: number | null;
-  custoPorBarra: number;
-  pesoPorMetroKg: number;
-  /** Recuo por lado (cm) para quadro vestir dentro de bandeja ACM. */
-  recuoPerimetralCm?: number;
-}
+export { computarEstruturaMetalon, type EstruturaMetalonUiConfig };
 
 interface PainelEstruturaMetalonProps {
   larguraCm: number;
@@ -35,31 +28,6 @@ const PERFIS_METALON = [
   { label: "Metalon 30×20 mm (Chapa 18)", w: 20, h: 30, custo: 68, peso: 1.38 },
   { label: "Metalon 40×40 mm (Chapa 16)", w: 40, h: 40, custo: 108, peso: 2.38 },
 ];
-
-export function computarEstruturaMetalon(
-  larguraCm: number,
-  alturaCm: number,
-  quantidade: number,
-  config: EstruturaMetalonUiConfig,
-  defaultRecuoCm = 0,
-): ResultadoEstruturaMetalon {
-  return calcularEstruturaMetalon({
-    larguraCm,
-    alturaCm,
-    profundidadeCm: config.profundidadeCm,
-    recuoPerimetralCm: config.recuoPerimetralCm ?? defaultRecuoCm,
-    perfilLarguraMm: config.perfilLarguraMm,
-    perfilAlturaMm: config.perfilAlturaMm,
-    espacamentoVerticalMaxCm: config.espacamentoVerticalMaxCm,
-    espacamentoHorizontalMaxCm: 120,
-    montantesVerticaisOverride: config.montantesOverride,
-    comprimentoBarraEstoqueCm: 600,
-    kerfSerraMm: 2,
-    quantidadeEstruturas: quantidade,
-    custoPorBarra: config.custoPorBarra,
-    pesoPorMetroKg: config.pesoPorMetroKg,
-  });
-}
 
 export function PainelEstruturaMetalon({
   config,

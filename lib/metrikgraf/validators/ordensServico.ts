@@ -189,11 +189,22 @@ export const OrdemServicoPatchSchema = z.object({
   etapaKanban: OsEtapaKanbanEnum.optional(),
   statusArte: OsStatusArteEnum.optional(),
   bloquearProducaoSemSinal: z.boolean().optional(),
+  alertaNegocioPerdido: z.boolean().optional(),
+  vendedorNome: z.string().trim().min(1).max(160).optional(),
   prazoEntrega: z.string().optional(),
   modalidadeEntrega: z.string().optional(),
   localEntrega: z.string().nullable().optional(),
   instrucoesTecnicas: z.string().nullable().optional(),
   checklist: z.array(OsChecklistItemSchema).optional(),
+  snapshotProducao: OsSnapshotProducaoSchema.optional(),
+  vincularSubstrato: z
+    .object({
+      planoId: z.string().min(1),
+      substratoId: z.string().uuid("ID de substrato inválido."),
+      substratoNome: z.string().trim().min(1).optional(),
+      substratoVariationId: z.string().nullable().optional(),
+    })
+    .optional(),
   ordemColuna: z.number().int().min(0).optional(),
   forcarSemSinal: z.boolean().optional(),
   ativo: z.boolean().optional(),

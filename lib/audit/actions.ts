@@ -1516,6 +1516,12 @@ export const AUDIT_ACTIONS = [
   "mg.orcamento_whatsapp_sent",
   "mg.orcamento_whatsapp_simulated",
   "mg.os_created_from_orcamento",
+  // Produção Unificada, Estoque Automático e Caixa de O.S. (Fase 6)
+  "mg.os_created",
+  "mg.os_moved",
+  "mg.os_updated",
+  "mg.os_payment_recorded",
+  "mg.os_stock_deducted",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */
