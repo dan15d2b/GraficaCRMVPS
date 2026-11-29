@@ -18,7 +18,6 @@ import {
 } from "@/lib/metrikgraf/orcamentos/defaults";
 import {
   addBusinessDaysIso,
-  buildOrdemServicoFromOrcamento,
   computeOsFinanceiro,
   computeTaxaPagamentoOs,
   computeValorLiquidoPagamento,
@@ -408,10 +407,6 @@ export function NovaOsModal({
   onClose,
   orcamentos,
   clientes,
-  produtos,
-  catalog,
-  configFinanceira,
-  nextSeq,
   saving,
   onCreateOs,
 }: {
@@ -419,10 +414,10 @@ export function NovaOsModal({
   onClose: () => void;
   orcamentos: OrcamentoRecord[];
   clientes: ClienteRecord[];
-  produtos: ProdutoTemplateRecord[];
-  catalog: CatalogoCalculo;
-  configFinanceira: ConfigFinanceiraCompleta;
-  nextSeq: number;
+  produtos?: ProdutoTemplateRecord[];
+  catalog?: CatalogoCalculo;
+  configFinanceira?: ConfigFinanceiraCompleta;
+  nextSeq?: number;
   saving?: boolean;
   onCreateOs: (
     payload: OrdemServicoCreatePayload,
@@ -483,24 +478,35 @@ export function NovaOsModal({
         toast.error(t("Selecione um orçamento ou mude para O.S. Manual."));
         return;
       }
-      const built = buildOrdemServicoFromOrcamento({
-        orcamento: activeOrc,
-        itemIndex: selectedItemIdx,
-        catalog,
-        configFinanceira: {
-          ...DEFAULT_CONFIG_FINANCEIRA_COMPLETA,
-          ...configFinanceira,
-        },
-        clientes,
-        produtos,
-        nextSeq,
-        modalidadeEntrega,
-        marcarSinalPago,
-      });
-
+      // Servidor calcula imposição/telemetria real a partir do orçamento persistido
+      // (evita rodar calculator.ts no cliente onde papel `agent` tem custos suprimidos).
+      const itemDraft = activeOrc.itens[selectedItemIdx] ?? activeOrc.itens[0];
       const payload: OrdemServicoCreatePayload = {
-        ...built,
+        orcamentoId: activeOrc.id,
+        orcamentoCodigo: activeOrc.codigoExibicao,
+        orcamentoItemId: itemDraft?.id ?? null,
         marcarOrcamentoConvertido: true,
+        cliente: activeOrc.cliente,
+        vendedorNome: activeOrc.vendedorNome,
+        tituloServico: itemDraft?.tituloServico ?? "Serviço Gráfico",
+        tipoOrcamentoNome: "Produção Gráfica",
+        quantidade: itemDraft?.quantidade ?? 1,
+        unidadeComercial: itemDraft?.unidadeComercial ?? "Un",
+        prazoEntrega: addBusinessDaysIso(itemDraft?.prazoDiasUteis ?? 4),
+        modalidadeEntrega,
+        localEntrega: activeOrc.cliente.enderecoCompleto ?? null,
+        etapaKanban: "aguardando_arte",
+        statusArte: "pendente",
+        bloquearProducaoSemSinal: false,
+        condicaoPagamento: activeOrc.condicaoPagamento,
+        condicaoPagamentoTexto: activeOrc.condicaoPagamentoTexto,
+        formaPagamentoPrevista: activeOrc.formaPagamento,
+        valorTotal: activeOrc.valorTotalCalculado,
+        valorEntradaPrevisto: 0,
+        instrucoesTecnicas: activeOrc.instrucoesTecnicasInternas ?? "",
+        checklist: DEFAULT_OS_CHECKLIST.map((c) => ({ ...c })),
+        snapshotProducao: { planos: [], roteiro: [], insumosExtras: [] },
+        pagamentos: [],
       };
       const okRes = await onCreateOs(payload, activeOrc.id, {
         itemIndex: selectedItemIdx,

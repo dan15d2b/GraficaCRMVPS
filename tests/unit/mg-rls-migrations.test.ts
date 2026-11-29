@@ -19,6 +19,7 @@ const MIGRATIONS = {
   m9262: "20261129000200_9262_mg_orcamentos_os_producao.sql",
   m9263: "20261129000300_9263_mg_estoque_compras_financeiro_fiscal.sql",
 } as const;
+const HARDENING_9265 = "20261129000500_9265_mg_integracoes_service_role_hardening.sql";
 
 const MULTI_TENANT_TABLES_BY_FILE: Record<keyof typeof MIGRATIONS, readonly string[]> = {
   m9261: [
@@ -257,5 +258,15 @@ describe("Task 2 — Migrations mg_* (9261, 9262, 9263), RLS e Seed de Presets",
     expect(seedContent).toContain('onConflict: "codigo"');
     expect(seedContent).toContain("MG_CATALOGO_PRESETS_ROWS");
     expect(seedContent).not.toMatch(/mg_orcamentos|mg_ordens_servico|mg_rkw_despesas_mensais/);
+  });
+
+  it("migration 9265 endurece mg_integracoes revogando acesso direto de authenticated", () => {
+    const sql9265 = readMigration(HARDENING_9265);
+    expect(sql9265).toMatch(/^-- manifest:\s+\S.+/m);
+    expect(sql9265).toMatch(
+      /drop\s+policy\s+if\s+exists\s+tenant_isolation_mg_integracoes_all\s+on\s+public\.mg_integracoes\s*;/i,
+    );
+    expect(sql9265).toMatch(/revoke\s+all\s+on\s+table\s+public\.mg_integracoes\s+from\s+[^;]*\bauthenticated\b[^;]*;/i);
+    expect(sql9265).toMatch(/grant\s+all\s+on\s+table\s+public\.mg_integracoes\s+to\s+service_role\s*;/i);
   });
 });

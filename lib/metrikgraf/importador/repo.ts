@@ -202,6 +202,18 @@ export async function importarLoteZeniteOrg(
       (ins) => !existingKeys.has(`${ins.codigo.toLowerCase()}::${ins.nome.toLowerCase()}`),
     );
     if (toInsert.length > 0) {
+      const fornIds = new Set(
+        toInsert.map((ins) => ins.fornecedor_padrao_id).filter((id): id is string => Boolean(id)),
+      );
+      for (const fId of fornIds) {
+        await assertOrgRecordExists(
+          supabase,
+          "mg_fornecedores",
+          fId,
+          organizationId,
+          "Fornecedor padrão",
+        );
+      }
       const { error } = await supabase.from("mg_insumos_estoque").insert(
         toInsert.map((ins) => ({
           organization_id: organizationId,

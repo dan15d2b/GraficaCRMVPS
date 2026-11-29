@@ -3,6 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
+  type ClienteFiscalPendenteDetails,
+  FiscalClienteLinkModal,
+} from "@/components/metrikgraf/fiscal/FiscalClienteLinkModal";
+import { FiscalDocumentoA4Modal } from "@/components/metrikgraf/fiscal/FiscalDocumentoA4Modal";
+import {
   NovaOsModal,
   RegistrarPagamentoModal,
 } from "@/components/metrikgraf/ordens-servico/OsCreateAndPaymentModals";
@@ -14,6 +19,7 @@ import { OsWorkspaceView } from "@/components/metrikgraf/ordens-servico/OsWorksp
 import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/types";
 import { roleAtLeast } from "@/lib/auth/types";
 import type { FinishRecord, MachineRecord, SubstrateRecord } from "@/lib/metrikgraf/cadastros/defaults";
 import type { ClienteRecord, ProdutoTemplateRecord } from "@/lib/metrikgraf/comercial/defaults";
@@ -24,7 +30,11 @@ import {
   type OrcamentoRecord,
   type TenantEmpresaInfo,
 } from "@/lib/metrikgraf/orcamentos/defaults";
-import type { OrdemServicoRecord } from "@/lib/metrikgraf/ordens-servico/defaults";
+import type {
+  OrdemServicoRecord,
+  OsDocumentoFiscalResumo,
+} from "@/lib/metrikgraf/ordens-servico/defaults";
+import type { DocumentoFiscalCobrancaRecord } from "@/lib/metrikgraf/validators/erpSuite";
 import type {
   OrdemServicoCreatePayload,
   OsEtapaKanban,
@@ -89,6 +99,21 @@ export function ProducaoOsClient({
     os: OrdemServicoRecord | null;
     via: OsPrintVia;
   }>({ open: false, os: null, via: "completa" });
+  const [fiscalModalDoc, setFiscalModalDoc] =
+    useState<DocumentoFiscalCobrancaRecord | null>(null);
+  const [fullDocsById, setFullDocsById] = useState<
+    Record<string, DocumentoFiscalCobrancaRecord>
+  >({});
+  const [linkFiscalState, setLinkFiscalState] = useState<{
+    open: boolean;
+    seq: number;
+    details: ClienteFiscalPendenteDetails | null;
+    pending: {
+      os: OrdemServicoRecord;
+      tipoDoc: "nfe" | "nfse" | "boleto";
+      valorBase: number;
+    } | null;
+  }>({ open: false, seq: 0, details: null, pending: null });
 
   const catalog = useMemo(
     () => ({ machines, substrates, finishes }),
@@ -351,6 +376,100 @@ export function ProducaoOsClient({
     }
   };
 
+  const handleEmitirFiscal = async (
+    os: OrdemServicoRecord,
+    tipoDoc: "nfe" | "nfse" | "boleto",
+    valorBase: number,
+    contactIdOverride?: string | null,
+    companyIdOverride?: string | null,
+  ) => {
+    setSaving(true);
+    try {
+      const { data: res } = await apiClient.post<{
+        data: {
+          documento: DocumentoFiscalCobrancaRecord;
+          avisoProvedor: string | null;
+        };
+      }>("/api/v1/mg/fiscal/emitir", {
+        tipo_documento: tipoDoc,
+        os_id: os.id,
+        os_codigo: os.codigoExibicao,
+        contact_id: contactIdOverride ?? os.contactId ?? os.cliente.clienteId ?? null,
+        ...(companyIdOverride ? { company_id: companyIdOverride } : {}),
+        valor_total: Math.max(0.01, valorBase),
+        data_vencimento: os.prazoEntrega.slice(0, 10),
+        descricao_itens: `${os.quantidade} ${os.unidadeComercial} — ${os.tituloServico}`,
+        cliente: os.cliente,
+      });
+
+      const doc = res.documento;
+      setFullDocsById((prev) => ({ ...prev, [doc.id]: doc }));
+      upsertOsLocal({
+        ...os,
+        ...(contactIdOverride ? { contactId: contactIdOverride } : {}),
+        documentosFiscais: [
+          doc,
+          ...(os.documentosFiscais ?? []).filter((d) => d.id !== doc.id),
+        ],
+      });
+      setFiscalModalDoc(doc);
+      if (res.avisoProvedor) toast.warning(res.avisoProvedor);
+      else toast.success(`${tipoDoc.toUpperCase()} #${doc.numero} — ${os.codigoExibicao}`);
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.status === 422 &&
+        err.code === "mg_cliente_fiscal_obrigatorio"
+      ) {
+        const details = (err.details ?? {}) as ClienteFiscalPendenteDetails;
+        setLinkFiscalState((prev) => ({
+          open: true,
+          seq: prev.seq + 1,
+          details: {
+            ...details,
+            osId: details.osId ?? os.id,
+            orcamentoId: details.orcamentoId ?? os.orcamentoId ?? null,
+            clienteSnapshot: {
+              ...(details.clienteSnapshot ?? {}),
+              nomeRazao:
+                details.clienteSnapshot?.nomeRazao ?? os.cliente.nomeRazao,
+              cpfCnpj:
+                details.clienteSnapshot?.cpfCnpj ?? os.cliente.cpfCnpj ?? null,
+            },
+          },
+          pending: { os, tipoDoc, valorBase },
+        }));
+      } else {
+        toast.error(extractMgApiError(err, t("Erro na emissão fiscal/boleto.")));
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleOpenDocumentoFiscal = async (doc: OsDocumentoFiscalResumo) => {
+    const cached = fullDocsById[doc.id];
+    if (cached) {
+      setFiscalModalDoc(cached);
+      return;
+    }
+    try {
+      const osQuery = doc.os_id ? `?os_id=${encodeURIComponent(doc.os_id)}` : "";
+      const { data: res } = await apiClient.get<{
+        data: { documentos: DocumentoFiscalCobrancaRecord[] };
+      }>(`/api/v1/mg/fiscal/emitir${osQuery}`);
+      const found = res.documentos.find((d) => d.id === doc.id);
+      if (found) {
+        setFullDocsById((prev) => ({ ...prev, [found.id]: found }));
+        setFiscalModalDoc(found);
+      } else {
+        toast.error(t("Documento fiscal não encontrado no histórico."));
+      }
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao carregar documento fiscal.")));
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4">
       <OsWorkspaceView
@@ -359,9 +478,10 @@ export function ProducaoOsClient({
         loading={loading}
         selectedOsId={selectedOsId}
         canSeeOsFinance
-        canEmitFiscal
+        canEmitFiscal={isManagerOrAbove}
         canInactivateOs={isManagerOrAbove}
         canDeletePagamento={isManagerOrAbove}
+        empresaCabecalho={tenantEmpresa}
         onSelectOs={setSelectedOsId}
         onRefresh={() => void fetchOrdens()}
         onOpenNewOs={() => setNewOsModalOpen(true)}
@@ -376,6 +496,8 @@ export function ProducaoOsClient({
         onDeletePagamento={(os, pagId) => void handleDeletePagamento(os, pagId)}
         onOpenPrintA4={(os, via) => setPrintState({ open: true, os, via })}
         onInactivateOs={(os) => void handleInactivateOs(os)}
+        onEmitirFiscal={handleEmitirFiscal}
+        onOpenDocumentoFiscal={handleOpenDocumentoFiscal}
       />
 
       <NovaOsModal
@@ -409,6 +531,46 @@ export function ProducaoOsClient({
         onChangeVia={(via) => setPrintState((prev) => ({ ...prev, via }))}
         onToggleChecklist={(checkId) => {
           if (printState.os) handleToggleChecklist(printState.os, checkId);
+        }}
+      />
+
+      <FiscalDocumentoA4Modal
+        open={Boolean(fiscalModalDoc)}
+        onClose={() => setFiscalModalDoc(null)}
+        documento={fiscalModalDoc}
+        empresa={tenantEmpresa}
+      />
+
+      <FiscalClienteLinkModal
+        open={linkFiscalState.open}
+        instanceKey={linkFiscalState.seq}
+        details={linkFiscalState.details}
+        tipoDocumento={linkFiscalState.pending?.tipoDoc ?? "nfe"}
+        onClose={() =>
+          setLinkFiscalState((prev) => ({ ...prev, open: false, pending: null }))
+        }
+        onLinkedAndResume={async (linked) => {
+          const pending = linkFiscalState.pending;
+          setLinkFiscalState((prev) => ({ ...prev, open: false, pending: null }));
+          if (!pending) return;
+          const updatedOs: OrdemServicoRecord = {
+            ...pending.os,
+            contactId: linked.contactId ?? pending.os.contactId,
+            cliente: {
+              ...pending.os.cliente,
+              clienteId: linked.contactId ?? pending.os.cliente.clienteId,
+              nomeRazao: linked.razaoSocial,
+              cpfCnpj: linked.cpfCnpj,
+            },
+          };
+          upsertOsLocal(updatedOs);
+          await handleEmitirFiscal(
+            updatedOs,
+            pending.tipoDoc,
+            pending.valorBase,
+            linked.contactId,
+            linked.companyId,
+          );
         }}
       />
     </div>

@@ -31,8 +31,8 @@ function loadEnvFile(filename: string): void {
 }
 
 export async function seedMgPresets(): Promise<{ total: number }> {
-  loadEnvFile(".env");
   loadEnvFile(".env.local");
+  loadEnvFile(".env");
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();

@@ -8,6 +8,7 @@ const hoisted = vi.hoisted(() => ({
   requireRole: vi.fn(),
   requireSupportWrite: vi.fn(),
   createClient: vi.fn(),
+  createAdminClient: vi.fn(),
   audit: vi.fn(),
   moveLeadSpy: vi.fn(),
   toastSuccess: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock("@/lib/impersonate/support", () => ({
   requireSupportWrite: hoisted.requireSupportWrite,
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: hoisted.createClient }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: hoisted.createAdminClient }));
 vi.mock("@/lib/audit", () => ({ audit: hoisted.audit }));
 vi.mock("@/lib/logger", () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
@@ -462,10 +464,12 @@ function criarBancoEmMemoria(seed?: Partial<Record<string, Row[]>>) {
     return builder;
   }
 
-  return {
+  const db = {
     tables,
     from: (table: string) => makeBuilder(table),
   };
+  hoisted.createAdminClient.mockReturnValue(db);
+  return db;
 }
 
 function buildSampleOs(overrides: Partial<OrdemServicoRecord> = {}): OrdemServicoRecord {

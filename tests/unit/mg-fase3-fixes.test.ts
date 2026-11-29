@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import ts from "typescript";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireRole } from "@/lib/auth/require-role";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
   createFinishDefaults,
@@ -280,6 +281,7 @@ describe("Fix Round 1 — Segurança multi-tenant, envelope apiClient e RKW", ()
         { mg_maquinas: { message: "permission denied for mg_maquinas" } },
       );
       vi.mocked(createClient).mockResolvedValue(client as never);
+      vi.mocked(createAdminClient).mockReturnValue(client as never);
 
       const res = await onboardingGet();
       expect(res.status).toBe(500);

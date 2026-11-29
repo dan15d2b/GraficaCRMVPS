@@ -56,12 +56,13 @@ export async function GET(): Promise<Response> {
   if (!authz.ok) return authz.response;
 
   const supabase = await createClient();
+  const adminSupabase = createAdminClient();
   const orgId = authz.org.orgId;
 
   try {
     const [intRes, orgRes, configFinanceira, maqCount, subCount, acabCount, prodCount] =
       await Promise.all([
-        supabase
+        adminSupabase
           .from("mg_integracoes")
           .select(
             "onboarding_concluido_em, regime_tributario, cnae, inscricao_municipal, cep, cidade, uf, email_comercial, fiscal_provedor, fiscal_ambiente, boleto_provedor, boleto_ambiente",
@@ -206,7 +207,8 @@ export async function POST(req: NextRequest): Promise<Response> {
         integracaoPayload.onboarding_concluido_em = new Date().toISOString();
       }
 
-      const { error: intErr } = await supabase
+      const adminSupabase = createAdminClient();
+      const { error: intErr } = await adminSupabase
         .from("mg_integracoes")
         .upsert(integracaoPayload, { onConflict: "organization_id" });
       if (intErr) {

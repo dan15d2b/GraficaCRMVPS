@@ -5,6 +5,7 @@ import type { HandlerCtx } from "@/lib/api/handlers/types";
 import { audit } from "@/lib/audit";
 import type { Idioma } from "@/lib/i18n/idiomas";
 import { logger } from "@/lib/logger";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { assertOrgRecordExists, isUuid, RepoError } from "@/lib/metrikgraf/cadastros/repo";
 import { executarBaixaEstoqueOs } from "@/lib/metrikgraf/estoque/baixaOs";
 import { encontrarEtapaDoFunilPorTipo } from "@/lib/metrikgraf/integracao/travasFunil";
@@ -530,8 +531,9 @@ async function resolverEtapaFunilDestino(
   pipelineId: string,
   novoStatus: OsEtapaKanban,
 ): Promise<string | null> {
+  const adminSupabase = createAdminClient();
   const [integRes, stagesRes] = await Promise.all([
-    supabase
+    adminSupabase
       .from("mg_integracoes")
       .select("mapa_etapas_os")
       .eq("organization_id", orgId)

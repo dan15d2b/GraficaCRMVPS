@@ -26,6 +26,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  type ClienteFiscalPendenteDetails,
+  FiscalClienteLinkModal,
+} from "@/components/metrikgraf/fiscal/FiscalClienteLinkModal";
+import {
+  FiscalDocumentoA4Modal,
+  type FiscalEmpresaCabecalho,
+} from "@/components/metrikgraf/fiscal/FiscalDocumentoA4Modal";
+import {
   OsImpositionSvgA4,
   OsMetalonSvgA4,
   OsStockCutSvgA4,
@@ -46,6 +54,7 @@ import {
   type OrdemServicoRecord,
   type OsDocumentoFiscalResumo,
 } from "@/lib/metrikgraf/ordens-servico/defaults";
+import type { DocumentoFiscalCobrancaRecord } from "@/lib/metrikgraf/validators/erpSuite";
 import { onlyDigits } from "@/lib/metrikgraf/validators/comercial";
 import type {
   OsEtapaKanban,
@@ -124,6 +133,8 @@ export function OsWorkspaceView({
   onOpenPrintA4,
   onInactivateOs,
   onEmitirFiscal,
+  onOpenDocumentoFiscal,
+  empresaCabecalho,
 }: {
   ordens: OrdemServicoRecord[];
   dbOnline: boolean;
@@ -155,6 +166,8 @@ export function OsWorkspaceView({
     tipoDoc: "nfe" | "nfse" | "boleto",
     valorBase: number,
   ) => Promise<void> | void;
+  onOpenDocumentoFiscal?: (doc: OsDocumentoFiscalResumo) => Promise<void> | void;
+  empresaCabecalho?: FiscalEmpresaCabecalho;
 }) {
   const t = useT();
   const locale = useTagDeIdioma();
@@ -168,6 +181,21 @@ export function OsWorkspaceView({
   const [emittedDocsByOs, setEmittedDocsByOs] = useState<
     Record<string, OsDocumentoFiscalResumo[]>
   >({});
+  const [localModalDoc, setLocalModalDoc] =
+    useState<DocumentoFiscalCobrancaRecord | null>(null);
+  const [localFullDocsById, setLocalFullDocsById] = useState<
+    Record<string, DocumentoFiscalCobrancaRecord>
+  >({});
+  const [localLinkFiscal, setLocalLinkFiscal] = useState<{
+    open: boolean;
+    seq: number;
+    details: ClienteFiscalPendenteDetails | null;
+    pending: {
+      os: OrdemServicoRecord;
+      tipoDoc: "nfe" | "nfse" | "boleto";
+      valorBase: number;
+    } | null;
+  }>({ open: false, seq: 0, details: null, pending: null });
 
   const effectiveTab: InspectorTab =
     !canSeeOsFinance && inspectorTab === "caixa" ? "producao" : inspectorTab;
@@ -176,9 +204,16 @@ export function OsWorkspaceView({
     os: OrdemServicoRecord,
     tipoDoc: "nfe" | "nfse" | "boleto",
     valorBase: number,
+    contactIdOverride?: string | null,
+    companyIdOverride?: string | null,
   ) => {
     if (onEmitirFiscal) {
-      await onEmitirFiscal(os, tipoDoc, valorBase);
+      setEmittingDocType(tipoDoc);
+      try {
+        await onEmitirFiscal(os, tipoDoc, valorBase);
+      } finally {
+        setEmittingDocType(null);
+      }
       return;
     }
 
@@ -186,12 +221,14 @@ export function OsWorkspaceView({
     try {
       const { data: res } = await apiClient.post<{
         data: {
-          documento?: OsDocumentoFiscalResumo;
-          avisoProvedor?: string;
+          documento?: DocumentoFiscalCobrancaRecord;
+          avisoProvedor?: string | null;
         };
       }>("/api/v1/mg/fiscal/emitir", {
         tipo_documento: tipoDoc,
         cliente: os.cliente,
+        contact_id: contactIdOverride ?? os.contactId ?? os.cliente.clienteId ?? null,
+        ...(companyIdOverride ? { company_id: companyIdOverride } : {}),
         valor_total: Math.max(0.01, valorBase),
         data_vencimento: os.prazoEntrega.slice(0, 10),
         descricao_itens: `${os.quantidade} ${os.unidadeComercial} — ${os.tituloServico}`,
@@ -200,10 +237,13 @@ export function OsWorkspaceView({
       });
 
       if (res?.documento) {
+        const doc = res.documento;
+        setLocalFullDocsById((prev) => ({ ...prev, [doc.id]: doc }));
         setEmittedDocsByOs((prev) => ({
           ...prev,
-          [os.id]: [res.documento!, ...(prev[os.id] ?? [])],
+          [os.id]: [doc, ...(prev[os.id] ?? [])],
         }));
+        setLocalModalDoc(doc);
       }
       if (res?.avisoProvedor) {
         toast.warning(res.avisoProvedor);
@@ -211,15 +251,61 @@ export function OsWorkspaceView({
         toast.success(`${tipoDoc.toUpperCase()} — ${os.codigoExibicao}`);
       }
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        toast.info(
-          t("Emissão fiscal direta será habilitada na configuração fiscal (Fase 7)."),
-        );
+      if (
+        err instanceof ApiError &&
+        err.status === 422 &&
+        err.code === "mg_cliente_fiscal_obrigatorio"
+      ) {
+        const details = (err.details ?? {}) as ClienteFiscalPendenteDetails;
+        setLocalLinkFiscal((prev) => ({
+          open: true,
+          seq: prev.seq + 1,
+          details: {
+            ...details,
+            osId: details.osId ?? os.id,
+            orcamentoId: details.orcamentoId ?? os.orcamentoId ?? null,
+            clienteSnapshot: {
+              ...(details.clienteSnapshot ?? {}),
+              nomeRazao:
+                details.clienteSnapshot?.nomeRazao ?? os.cliente.nomeRazao,
+              cpfCnpj:
+                details.clienteSnapshot?.cpfCnpj ?? os.cliente.cpfCnpj ?? null,
+            },
+          },
+          pending: { os, tipoDoc, valorBase },
+        }));
       } else {
         toast.error(extractMgApiError(err, t("Erro na emissão fiscal/boleto.")));
       }
     } finally {
       setEmittingDocType(null);
+    }
+  };
+
+  const handleClickDocChip = async (
+    doc: OsDocumentoFiscalResumo,
+    fallbackOsId?: string,
+  ) => {
+    if (onOpenDocumentoFiscal) {
+      await onOpenDocumentoFiscal(doc);
+      return;
+    }
+    const cached = localFullDocsById[doc.id];
+    if (cached) {
+      setLocalModalDoc(cached);
+      return;
+    }
+    try {
+      const { data: res } = await apiClient.get<{
+        data: { documentos: DocumentoFiscalCobrancaRecord[] };
+      }>(`/api/v1/mg/fiscal/emitir?os_id=${encodeURIComponent(doc.os_id ?? fallbackOsId ?? "")}`);
+      const found = res.documentos.find((d) => d.id === doc.id);
+      if (found) {
+        setLocalFullDocsById((prev) => ({ ...prev, [found.id]: found }));
+        setLocalModalDoc(found);
+      }
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao carregar documento fiscal.")));
     }
   };
 
@@ -1138,9 +1224,11 @@ export function OsWorkspaceView({
                       {activeDocsFiscais.length > 0 && (
                         <div className="space-y-1 pt-1">
                           {activeDocsFiscais.map((doc) => (
-                            <div
+                            <button
                               key={doc.id}
-                              className="flex w-full items-center justify-between rounded-lg border px-2.5 py-1 text-left text-[10.5px] font-semibold"
+                              type="button"
+                              onClick={() => void handleClickDocChip(doc, activeOs.id)}
+                              className="flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-left text-[10.5px] font-semibold transition hover:opacity-90"
                               style={{
                                 backgroundColor: "var(--crm-surface)",
                                 borderColor: "var(--crm-border)",
@@ -1149,8 +1237,13 @@ export function OsWorkspaceView({
                               <span className="font-mono uppercase">
                                 {doc.tipo_documento} #{doc.numero} • {formatBRL(doc.valor_total)}
                               </span>
-                              <span style={{ color: "var(--crm-accent)" }}>{doc.status}</span>
-                            </div>
+                              <span
+                                className="inline-flex items-center gap-1"
+                                style={{ color: "var(--crm-accent)" }}
+                              >
+                                <Printer className="h-3 w-3" /> {t("Visualizar A4")}
+                              </span>
+                            </button>
                           ))}
                         </div>
                       )}
@@ -1345,6 +1438,43 @@ export function OsWorkspaceView({
           )}
         </aside>
       </div>
+
+      <FiscalDocumentoA4Modal
+        open={Boolean(localModalDoc)}
+        onClose={() => setLocalModalDoc(null)}
+        documento={localModalDoc}
+        empresa={empresaCabecalho ?? {}}
+      />
+
+      <FiscalClienteLinkModal
+        open={localLinkFiscal.open}
+        instanceKey={localLinkFiscal.seq}
+        details={localLinkFiscal.details}
+        tipoDocumento={localLinkFiscal.pending?.tipoDoc ?? "nfe"}
+        onClose={() =>
+          setLocalLinkFiscal((prev) => ({ ...prev, open: false, pending: null }))
+        }
+        onLinkedAndResume={async (linked) => {
+          const pending = localLinkFiscal.pending;
+          setLocalLinkFiscal((prev) => ({ ...prev, open: false, pending: null }));
+          if (!pending) return;
+          await handleEmitirNaOs(
+            {
+              ...pending.os,
+              contactId: linked.contactId ?? pending.os.contactId,
+              cliente: {
+                ...pending.os.cliente,
+                nomeRazao: linked.razaoSocial,
+                cpfCnpj: linked.cpfCnpj,
+              },
+            },
+            pending.tipoDoc,
+            pending.valorBase,
+            linked.contactId,
+            linked.companyId,
+          );
+        }}
+      />
     </div>
   );
 }

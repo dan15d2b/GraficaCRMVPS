@@ -1522,6 +1522,21 @@ export const AUDIT_ACTIONS = [
   "mg.os_updated",
   "mg.os_payment_recorded",
   "mg.os_stock_deducted",
+  // Estoque, Compras, Financeiro Único, Leitor PDF Boleto, Fiscal & Configurações (Fase 7)
+  "mg.estoque_insumo_created",
+  "mg.estoque_retalho_created",
+  "mg.estoque_adjusted",
+  "mg.fornecedor_created",
+  "mg.fornecedor_inactivated",
+  "mg.compra_recorded",
+  "mg.financeiro_lancamento_created",
+  "mg.financeiro_lancamento_paid",
+  "mg.financeiro_lancamento_reversed",
+  "mg.financeiro_rkw_imported",
+  "mg.boleto_pdf_parsed",
+  "mg.fiscal_cliente_linked",
+  "mg.fiscal_documento_emitted",
+  "mg.configuracoes_fiscais_updated",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */

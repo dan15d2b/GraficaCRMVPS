@@ -3,6 +3,7 @@ import { encontrarContatoPorTelefone } from "@/lib/channels/contato-por-telefone
 import { normalizePhoneBR } from "@/lib/channels/phone-variants";
 import { encontrarContatoPorCpfHash, encontrarContatoPorEmail } from "@/lib/contacts/conflito-unico";
 import { camposCpfParaGravar, hashCpf } from "@/lib/contacts/cpf";
+import { createAdminClient } from "@/lib/supabase/admin";
 import {
   assertOrgRecordExists,
   isUuid,
@@ -605,13 +606,14 @@ export async function loadOrcamentosContextoOrg(
   substrates: SubstrateRecord[];
   finishes: FinishRecord[];
 }> {
+  const adminSupabase = createAdminClient();
   const [orgRes, integRes, configFinanceira, catalog, contactsRes, productsRes] = await Promise.all([
     supabase
       .from("organizations")
       .select("id, legal_name, display_name, cnpj")
       .eq("id", organizationId)
       .maybeSingle(),
-    supabase
+    adminSupabase
       .from("mg_integracoes")
       .select("inscricao_municipal, cep, cidade, uf, email_comercial")
       .eq("organization_id", organizationId)
