@@ -2,6 +2,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { DragDropContext, type DropResult } from "@hello-pangea/dnd";
 import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { useT } from "@/hooks/i18n/useT";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -127,6 +128,23 @@ export function KanbanBoard({
   const moveCard = useMoveCard(pipelineId, {
     onCamposFaltando: setRecusaDeCampos,
     onRetomada: setRetomada,
+    onTravaGrafica: ({ leadId, message }) => {
+      const boardLeads =
+        qc.getQueryData<BoardData>(chaveDoQuadro(pipelineId))?.leads ?? leadsProp ?? [];
+      const lead = boardLeads.find((l) => l.id === leadId);
+      const params = new URLSearchParams({ leadId });
+      if (lead?.contact_id) params.set("contactId", lead.contact_id);
+      if (lead?.conversa?.id) params.set("conversationId", lead.conversa.id);
+      const href = `/app/orcamentos?${params.toString()}`;
+      toast.error(message, {
+        action: {
+          label: t("Abrir Orçamento"),
+          onClick: () => {
+            window.location.assign(href);
+          },
+        },
+      });
+    },
   });
   const { data: members } = useAssignableMembers(true);
   const ownerNames = useMemo(
@@ -176,13 +194,17 @@ export function KanbanBoard({
     [selectedIds, internalSelected],
   );
 
-  const data = useExternal
-    ? {
-        pipeline: pipelineProp ?? ({} as Pipeline),
-        stages: stagesProp,
-        leads: leadsProp,
-      }
-    : queryResult.data;
+  const data = useMemo(
+    () =>
+      useExternal
+        ? {
+            pipeline: pipelineProp ?? ({} as Pipeline),
+            stages: stagesProp,
+            leads: leadsProp,
+          }
+        : queryResult.data,
+    [useExternal, pipelineProp, stagesProp, leadsProp, queryResult.data],
+  );
   const isLoading = useExternal ? false : queryResult.isLoading;
   const isError = useExternal ? false : queryResult.isError;
   const error = useExternal ? null : queryResult.error;

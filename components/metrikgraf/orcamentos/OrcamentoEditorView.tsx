@@ -39,6 +39,7 @@ import { PainelVisualInterativo } from "@/components/metrikgraf/orcamentos/Paine
 import { PillNav } from "@/components/metrikgraf/ui/MotionPrimitives";
 import { NumericInput } from "@/components/metrikgraf/ui/NumericInput";
 import { SearchableSelect } from "@/components/metrikgraf/ui/SearchableSelect";
+import { useTagDeIdioma } from "@/hooks/i18n/useLocaleDeData";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
 import {
@@ -71,7 +72,6 @@ import {
   type ConfigFinanceiraCompleta,
   type OrcamentoRecord,
 } from "@/lib/metrikgraf/orcamentos/defaults";
-import { onlyDigits } from "@/lib/metrikgraf/validators/comercial";
 import type {
   CondicaoPagamentoTipo,
   FormaPagamentoOrcamento,
@@ -124,10 +124,18 @@ interface OrcamentoEditorViewProps {
   saving: boolean;
   savingContact?: boolean;
   generatingProposal?: boolean;
+  sendingWhatsApp?: boolean;
+  whatsAppSyncInfo?: {
+    enviadoEm: string | null;
+    avancouEtapa: boolean;
+    etapaNome?: string | null;
+    simulado?: boolean;
+  } | null;
   onBackToList: () => void;
   onSave: (asNewRevision?: boolean) => void;
   onSaveAsContact: () => void;
   onGenerateProposal: () => void;
+  onSendWhatsApp?: () => void;
   onOpenPdf: () => void;
   onOpenMemoria: () => void;
   onOpenMultiQtd: (itemIndex: number) => void;
@@ -263,16 +271,20 @@ export function OrcamentoEditorView({
   saving,
   savingContact = false,
   generatingProposal = false,
+  sendingWhatsApp = false,
+  whatsAppSyncInfo = null,
   onBackToList,
   onSave,
   onSaveAsContact,
   onGenerateProposal,
+  onSendWhatsApp,
   onOpenPdf,
   onOpenMemoria,
   onOpenMultiQtd,
   onCalculatedChange,
 }: OrcamentoEditorViewProps) {
   const t = useT();
+  const locale = useTagDeIdioma();
   const [clientExpanded, setClientExpanded] = useState(
     Boolean(draft.isNew || !draft.cliente.nomeRazao),
   );
@@ -639,34 +651,11 @@ export function OrcamentoEditorView({
   };
 
   const handleSendWhatsApp = () => {
-    const rawDigits = onlyDigits(draft.cliente.telefoneSolicitante);
-    const phone =
-      rawDigits.startsWith("55") || rawDigits.length < 10 ? rawDigits : `55${rawDigits}`;
-    const itensResumo = draft.itens
-      .map((it, idx) => {
-        const calcIt = calculado.itens[idx];
-        return `• ${it.quantidade.toLocaleString("pt-BR")} ${it.unidadeComercial} — ${it.tituloServico}: ${formatBRL(calcIt?.valorVendaItemComTaxas ?? 0)}`;
-      })
-      .join("\n");
-
-    const msg = [
-      `${t("Olá")}${draft.cliente.solicitanteNome ? ` ${draft.cliente.solicitanteNome}` : ""}! ${t("Segue o Orçamento")} #${draft.codigoExibicao}:`,
-      "",
-      itensResumo,
-      "",
-      `${t("Total")}: ${formatBRL(calculado.valorFinalComTaxas)}`,
-      `${t("Condição")}: ${draft.condicaoPagamentoTexto}`,
-      `${t("Validade")}: ${draft.validadeDias} ${t("dias")}.`,
-    ].join("\n");
-
-    const url =
-      phone.length >= 10
-        ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
-        : `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(url, "_blank", "noopener,noreferrer");
-    toast.info(
-      t("WhatsApp aberto com resumo do orçamento. O disparo automático pelo Inbox CRM entra na próxima etapa."),
-    );
+    if (onSendWhatsApp) {
+      onSendWhatsApp();
+      return;
+    }
+    toast.info(t("Salve ou informe o nome do cliente antes de enviar pelo WhatsApp."));
   };
 
   const updatePaymentSelection = (next: {
@@ -870,6 +859,40 @@ export function OrcamentoEditorView({
               {calculado.overridesDetectados.length} {t("Override(s)")}
             </button>
           )}
+
+          {(draft.enviadoWhatsappEm || whatsAppSyncInfo?.enviadoEm) && (
+            <span
+              data-testid="whatsapp-enviado-badge"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-bold"
+              style={{ backgroundColor: "var(--crm-accent-soft)", color: "var(--crm-accent)" }}
+            >
+              <CheckCircle2 className="h-3 w-3" />
+              {t("Enviado no WhatsApp em")}{" "}
+              {new Date(
+                whatsAppSyncInfo?.enviadoEm ?? draft.enviadoWhatsappEm ?? "",
+              ).toLocaleDateString(locale)}
+            </span>
+          )}
+
+          {whatsAppSyncInfo?.simulado && (
+            <span
+              data-testid="whatsapp-simulado-badge"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-bold"
+              style={{ backgroundColor: "var(--crm-amber-soft)", color: "var(--crm-amber-fg)" }}
+            >
+              {t("Envio Simulado (Dev)")}
+            </span>
+          )}
+
+          {whatsAppSyncInfo?.avancouEtapa && (
+            <span
+              data-testid="whatsapp-etapa-badge"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-bold"
+              style={{ backgroundColor: "var(--crm-accent-soft)", color: "var(--crm-accent)" }}
+            >
+              {t("Card avançou para Acompanhar Proposta")}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -978,9 +1001,11 @@ export function OrcamentoEditorView({
 
           <button
             type="button"
+            disabled={saving || sendingWhatsApp}
             onClick={handleSendWhatsApp}
-            title={t("Enviar resumo do orçamento pelo WhatsApp")}
-            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition hover:opacity-85"
+            data-testid="enviar-whatsapp-btn"
+            title={t("Enviar orçamento pelo WhatsApp oficial e avançar negócio para Acompanhar Proposta")}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition hover:opacity-85 disabled:opacity-50"
             style={{
               borderColor: "var(--crm-border-strong)",
               backgroundColor: "var(--crm-surface)",
@@ -988,7 +1013,7 @@ export function OrcamentoEditorView({
             }}
           >
             <MessageCircle className="h-3.5 w-3.5" />
-            WhatsApp
+            {sendingWhatsApp ? t("Enviando WhatsApp...") : t("Enviar via WhatsApp")}
           </button>
         </div>
       </div>

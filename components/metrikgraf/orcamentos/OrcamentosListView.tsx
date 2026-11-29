@@ -7,6 +7,7 @@ import {
   Copy,
   Database,
   FileText,
+  MessageCircle,
   Pencil,
   Plus,
   RefreshCw,
@@ -454,12 +455,23 @@ export function OrcamentosListView({
                       </td>
 
                       <td className="whitespace-nowrap px-2.5 py-2.5">
-                        <span
-                          className="inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold"
-                          style={{ backgroundColor: st.bg, color: st.color }}
-                        >
-                          {t(STATUS_LABELS[o.status] ?? "Rascunho")}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span
+                            className="inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold"
+                            style={{ backgroundColor: st.bg, color: st.color }}
+                          >
+                            {t(STATUS_LABELS[o.status] ?? "Rascunho")}
+                          </span>
+                          {o.enviadoWhatsappEm && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold"
+                              style={{ color: "var(--crm-accent)" }}
+                            >
+                              <MessageCircle className="h-3 w-3" />
+                              {t("WhatsApp")} · {new Date(o.enviadoWhatsappEm).toLocaleDateString(locale)}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-2.5 text-right">

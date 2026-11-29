@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useTagDeIdioma } from "@/hooks/i18n/useLocaleDeData";
 import { useEffect, useRef, useState } from "react";
 
@@ -158,6 +159,11 @@ export function LeadDossier({
   // que a rota de decisão exige (`requireRole("agent")`). Abaixo disso a fila
   // ainda aparece — ler o que a IA leu é informação —, mas sem os botões.
   const podeConfirmarDoDocumento = podeEditarTarefas;
+  const novoOrcamentoParams = new URLSearchParams();
+  novoOrcamentoParams.set("leadId", lead.id);
+  if (lead.contact_id) novoOrcamentoParams.set("contactId", lead.contact_id);
+  if (lead.conversa?.id) novoOrcamentoParams.set("conversationId", lead.conversa.id);
+  const novoOrcamentoHref = `/app/orcamentos?${novoOrcamentoParams.toString()}`;
 
   /**
    * As props da linha do tempo, montadas UMA vez e usadas nos dois estados da
@@ -230,18 +236,27 @@ export function LeadDossier({
             />
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              // Se os campos estiverem recolhidos, o clique também os abre:
-              // rolar até um título fechado entregaria um destino vazio.
-              abrir("dados-do-negocio");
-              setPedidoDeRolagem((n) => n + 1);
-            }}
-            className="ml-auto text-text-muted underline-offset-2 hover:text-text hover:underline"
-          >
-            {t("Editar campos")}
-          </button>
+          <div className="ml-auto flex items-center gap-3">
+            <Link
+              href={novoOrcamentoHref}
+              className="text-text-muted underline-offset-2 hover:text-text hover:underline"
+              data-testid="dossie-novo-orcamento-link"
+            >
+              {t("Novo orçamento")}
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                // Se os campos estiverem recolhidos, o clique também os abre:
+                // rolar até um título fechado entregaria um destino vazio.
+                abrir("dados-do-negocio");
+                setPedidoDeRolagem((n) => n + 1);
+              }}
+              className="text-text-muted underline-offset-2 hover:text-text hover:underline"
+            >
+              {t("Editar campos")}
+            </button>
+          </div>
         </div>
 
         {/* O score NÃO aparece na timeline: recálculo é telemetria e não emite

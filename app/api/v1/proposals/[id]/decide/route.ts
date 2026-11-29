@@ -12,6 +12,7 @@ import { logger } from "@/lib/logger";
 import { createClient } from "@/lib/supabase/server";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { sePropostasDesligadas } from "@/lib/propostas/porta";
+import { tratarDecisaoPropostaGrafica } from "@/lib/metrikgraf/integracao/propostaHooks";
 
 export const dynamic = "force-dynamic";
 const bodySchema = z.object({
@@ -94,6 +95,26 @@ export async function POST(req: NextRequest, ctx: Ctx): Promise<Response> {
         erro: erro instanceof Error ? erro.message : String(erro),
       });
     }
+  }
+
+  // Sincronização MetrikGraf: aceite cria O.S. idempotente e avança para Produção;
+  // recusa marca orçamento vinculado como 'recusado' (best-effort pós-commit da decisão).
+  try {
+    await tratarDecisaoPropostaGrafica(supabase, {
+      organizationId: authz.org.orgId,
+      userId: authz.user.id,
+      proposalId: id,
+      decisao: parsed.data.decisao,
+      requestId,
+      idioma: authz.user.idioma,
+    });
+  } catch (erro) {
+    logger.warn("proposal.decide: sincronização MetrikGraf falhou sem bloquear a decisão", {
+      propostaId: id,
+      organizationId: authz.org.orgId,
+      decisao: parsed.data.decisao,
+      erro: erro instanceof Error ? erro.message : String(erro),
+    });
   }
 
   void audit({

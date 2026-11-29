@@ -1512,6 +1512,10 @@ export const AUDIT_ACTIONS = [
   "mg.orcamento_inactivated",
   "mg.orcamento_proposta_generated",
   "mg.orcamento_contact_created",
+  // Integração Inbox/WhatsApp, Aceite da Proposta e Ordens de Serviço da Gráfica (Fase 5)
+  "mg.orcamento_whatsapp_sent",
+  "mg.orcamento_whatsapp_simulated",
+  "mg.os_created_from_orcamento",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */

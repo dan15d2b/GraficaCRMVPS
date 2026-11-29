@@ -11,6 +11,7 @@ import {
 import { OrcamentoPdfA4Modal } from "@/components/metrikgraf/orcamentos/OrcamentoPdfA4Modal";
 import { OrcamentosListView } from "@/components/metrikgraf/orcamentos/OrcamentosListView";
 import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
+import { useTagDeIdioma } from "@/hooks/i18n/useLocaleDeData";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
 import type { FinishRecord, MachineRecord, SubstrateRecord } from "@/lib/metrikgraf/cadastros/defaults";
@@ -58,12 +59,25 @@ export function OrcamentosWorkspaceView({
   initialParams,
 }: OrcamentosWorkspaceViewProps) {
   const t = useT();
+  const locale = useTagDeIdioma();
   const router = useRouter();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingContact, setSavingContact] = useState(false);
   const [generatingProposal, setGeneratingProposal] = useState(false);
+  const [sendingWhatsApp, setSendingWhatsApp] = useState(false);
+  const [whatsAppSyncById, setWhatsAppSyncById] = useState<
+    Record<
+      string,
+      {
+        enviadoEm: string | null;
+        avancouEtapa: boolean;
+        etapaNome?: string | null;
+        simulado?: boolean;
+      }
+    >
+  >({});
   const [showInactive, setShowInactive] = useState(false);
 
   const [orcamentos, setOrcamentos] = useState<OrcamentoRecord[]>([]);
@@ -341,6 +355,82 @@ export function OrcamentosWorkspaceView({
     }
   };
 
+  const handleSendWhatsApp = async () => {
+    if (!activeDraft) return;
+    if (activeDraft.cliente.nomeRazao.trim().length < 2) {
+      toast.error(t("Salve ou informe o nome do cliente antes de enviar pelo WhatsApp."));
+      return;
+    }
+
+    setSendingWhatsApp(true);
+    try {
+      const savedRes = await persistOrcamento(activeDraft, false);
+      if (!savedRes) return;
+      const saved = savedRes.record;
+
+      const { data: sendRes } = await apiClient.post<{
+        data: {
+          orcamentoId: string;
+          codigoExibicao: string;
+          proposalId: string;
+          contactId: string;
+          leadId: string;
+          conversationId: string | null;
+          messageId: string | null;
+          enviadoEm: string;
+          simulado: boolean;
+          avancouEtapa: boolean;
+          etapaNome: string | null;
+          record: OrcamentoRecord;
+        };
+      }>(`/api/v1/mg/orcamentos/${saved.id}/enviar-whatsapp`, {});
+
+      const updatedDraft: OrcamentoRecord = {
+        ...(sendRes.record ?? saved),
+        contactId: sendRes.contactId ?? saved.contactId,
+        leadId: sendRes.leadId ?? saved.leadId,
+        conversationId: sendRes.conversationId ?? saved.conversationId,
+        proposalId: sendRes.proposalId ?? saved.proposalId,
+        enviadoWhatsappEm:
+          sendRes.enviadoEm ?? sendRes.record?.enviadoWhatsappEm ?? new Date().toISOString(),
+        status:
+          (sendRes.record?.status ?? saved.status) === "convertido_os"
+            ? "convertido_os"
+            : "enviado",
+        cliente: {
+          ...(sendRes.record?.cliente ?? saved.cliente),
+          clienteId: sendRes.contactId ?? saved.cliente.clienteId,
+        },
+      };
+
+      setActiveDraft(updatedDraft);
+      setOrcamentos((prev) => prev.map((o) => (o.id === updatedDraft.id ? updatedDraft : o)));
+      setWhatsAppSyncById((prev) => ({
+        ...prev,
+        [updatedDraft.id]: {
+          enviadoEm: updatedDraft.enviadoWhatsappEm ?? null,
+          avancouEtapa: Boolean(sendRes.avancouEtapa),
+          etapaNome: sendRes.etapaNome ?? null,
+          simulado: Boolean(sendRes.simulado),
+        },
+      }));
+
+      if (sendRes.simulado) {
+        toast.info(t("Envio WhatsApp registrado em modo simulado local."));
+      } else {
+        toast.success(
+          sendRes.avancouEtapa
+            ? t("Orçamento enviado via WhatsApp e negócio movido para Acompanhar Proposta.")
+            : `${t("Enviado no WhatsApp em")} ${new Date(sendRes.enviadoEm).toLocaleDateString(locale)}`,
+        );
+      }
+    } catch (err) {
+      toast.error(extractMgApiError(err, t("Erro ao enviar orçamento pelo WhatsApp.")));
+    } finally {
+      setSendingWhatsApp(false);
+    }
+  };
+
   const handleChangeStatus = async (orc: OrcamentoRecord, status: OrcamentoStatus) => {
     try {
       const { data: res } = await apiClient.patch<{ data: { record: OrcamentoRecord } }>(
@@ -487,6 +577,8 @@ export function OrcamentosWorkspaceView({
           saving={saving}
           savingContact={savingContact}
           generatingProposal={generatingProposal}
+          sendingWhatsApp={sendingWhatsApp}
+          whatsAppSyncInfo={whatsAppSyncById[activeDraft.id] ?? null}
           onBackToList={() => {
             setActiveDraft(null);
             setLatestServerCalc(null);
@@ -494,6 +586,7 @@ export function OrcamentosWorkspaceView({
           onSave={(asRev) => void handleSave(asRev)}
           onSaveAsContact={() => void handleSaveAsContact()}
           onGenerateProposal={() => void handleGenerateProposal()}
+          onSendWhatsApp={() => void handleSendWhatsApp()}
           onOpenPdf={() => void handleOpenPdfPreview(activeDraft)}
           onOpenMemoria={() => setMemoriaOpen(true)}
           onOpenMultiQtd={(itemIdx) => setMultiQtdItemIdx(itemIdx)}

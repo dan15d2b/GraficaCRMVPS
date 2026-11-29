@@ -1635,4 +1635,39 @@ export const TEXTOS_GRAFICA: Traducoes = {
   "Visualização Técnica de Corte & Imposição": {
     es: "Visualización Técnica de Corte e Imposición",
   },
+
+  // ─── Fase 5: Integração Inbox/WhatsApp, Travas do Funil e Aceite ───
+  "Novo orçamento": { es: "Nuevo presupuesto" },
+  "Criar novo orçamento técnico MetrikGraf para este atendimento": {
+    es: "Crear nuevo presupuesto técnico MetrikGraf para esta atención",
+  },
+  "Abrir Orçamento": { es: "Abrir Presupuesto" },
+  "Enviar via WhatsApp": { es: "Enviar por WhatsApp" },
+  "Enviando WhatsApp...": { es: "Enviando WhatsApp..." },
+  "Enviar orçamento pelo WhatsApp oficial e avançar negócio para Acompanhar Proposta": {
+    es: "Enviar presupuesto por WhatsApp oficial y avanzar negocio a Acompañar Propuesta",
+  },
+  "Enviado no WhatsApp em": { es: "Enviado por WhatsApp el" },
+  "Envio Simulado (Dev)": { es: "Envío Simulado (Dev)" },
+  "Card avançou para Acompanhar Proposta": { es: "Tarjeta movida a Acompañar Propuesta" },
+  "Acompanhar Proposta": { es: "Acompañar Propuesta" },
+  "Orçamento enviado via WhatsApp e negócio movido para Acompanhar Proposta.": {
+    es: "Presupuesto enviado por WhatsApp y negocio movido a Acompañar Propuesta.",
+  },
+  "Envio WhatsApp registrado em modo simulado local.": {
+    es: "Envío por WhatsApp registrado en modo simulado local.",
+  },
+  "Erro ao enviar orçamento pelo WhatsApp.": {
+    es: "Error al enviar el presupuesto por WhatsApp.",
+  },
+  "Salve ou informe o nome do cliente antes de enviar pelo WhatsApp.": {
+    es: "Guarda o indica el nombre del cliente antes de enviar por WhatsApp.",
+  },
+  "Para mover para Acompanhar Proposta, faça o orçamento e envie pelo WhatsApp primeiro.": {
+    es: "Para mover a Acompañar Propuesta, crea el presupuesto y envíalo primero por WhatsApp.",
+  },
+  "Um negócio só pode entrar Em Produção após a Ordem de Serviço (O.S.) ser gerada.": {
+    es: "Un negocio solo puede entrar En Producción después de generar la Orden de Servicio (O.S.).",
+  },
+  "WhatsApp": { es: "WhatsApp" },
 };

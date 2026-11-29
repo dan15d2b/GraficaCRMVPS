@@ -42,6 +42,7 @@ const CHAMADORES: Record<string, string> = {
   "lib/mcp/tools/start-conversation.ts": "ferramenta MCP: o erro sobe ao cliente; o token da org parada já é recusado antes",
   "lib/inbox/encaminhar-mensagem.ts":
     "propaga o 403 org_suspended ao chamador da rota `forward`; nada é gravado — a linha do destino só nasce se o envio aceitar",
+  "lib/metrikgraf/integracao/whatsappOrcamento.ts": TRATA, // propaga OrgNaoOperanteError e não grava envio quando org parada
 };
 
 const PORTA = "app/api/v1/messages/_handler.ts";

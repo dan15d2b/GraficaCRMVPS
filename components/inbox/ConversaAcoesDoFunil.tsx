@@ -1,9 +1,12 @@
 "use client";
 
 import { useMemo, useContext, useState } from "react";
+import Link from "next/link";
 import { useQuery, useMutation, useQueryClient, QueryClientContext } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
 import { apiClient } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/types";
 import { useT } from "@/hooks/i18n/useT";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { CaretDown, CheckCircle, ArrowRight, Clock, Warning } from "@/lib/ui/icons";
+import { Calculator, CaretDown, CheckCircle, ArrowRight, Clock, Warning } from "@/lib/ui/icons";
 import { FileText, Sparkles, XCircle } from "lucide-react";
 import { useProvasDaConversa } from "@/hooks/inbox/useProvas";
 import { ModalEnviarProva } from "@/components/inbox/ModalEnviarProva";
@@ -84,9 +87,16 @@ function ConversaAcoesDoFunilInner({ contactId, conversationId }: Props) {
     return summary.leads.find((l) => l.status === "open") ?? summary.leads[0];
   }, [summary]);
 
-  const etapas = lead?.etapas_do_funil ?? [];
+  const etapas = useMemo(() => lead?.etapas_do_funil ?? [], [lead?.etapas_do_funil]);
   const etapaAtualNome = lead?.etapa_nome ?? "";
   const etapaAtualId = lead?.stage_id;
+
+  const qsOrcamento = new URLSearchParams();
+  if (lead?.id) qsOrcamento.set("leadId", lead.id);
+  if (contactId) qsOrcamento.set("contactId", contactId);
+  if (conversationId) qsOrcamento.set("conversationId", conversationId);
+  const queryOrcamento = qsOrcamento.toString();
+  const novoOrcamentoHref = queryOrcamento ? `/app/orcamentos?${queryOrcamento}` : "/app/orcamentos";
 
   const moveMutation = useMutation({
     mutationFn: async ({ leadId, nextStageId }: { leadId: string; nextStageId: string }) => {
@@ -108,9 +118,24 @@ function ConversaAcoesDoFunilInner({ contactId, conversationId }: Props) {
       void qc.invalidateQueries({ queryKey: ["conversations"] });
       void qc.invalidateQueries({ queryKey: ["conversation-counts"] });
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
       console.error("[ConversaAcoesDoFunil] Falha ao mover lead:", err);
-      const msg = err?.message || err?.details?.message || t("Não foi possível mover o lead no funil.");
+      const msg = extractMgApiError(err, t("Não foi possível mover o lead no funil."));
+      if (
+        err instanceof ApiError &&
+        (err.code === "mg_orcamento_nao_enviado_whatsapp" ||
+          err.code === "mg_os_obrigatoria_producao")
+      ) {
+        toast.error(msg, {
+          action: {
+            label: t("Abrir Orçamento"),
+            onClick: () => {
+              window.location.assign(novoOrcamentoHref);
+            },
+          },
+        });
+        return;
+      }
       toast.error(msg);
     },
   });
@@ -277,6 +302,20 @@ function ConversaAcoesDoFunilInner({ contactId, conversationId }: Props) {
         >
           <Sparkles className="mr-1 size-3 text-amber-500" aria-hidden />
           <span>{t("Ler Orçamento")}</span>
+        </Button>
+
+        {/* Atalho direto para Novo Orçamento Técnico MetrikGraf */}
+        <Button
+          asChild
+          size="sm"
+          variant="outline"
+          className="h-7 cursor-pointer rounded-md px-2 text-xs font-medium text-slate-700 bg-surface-elevated/70 hover:bg-muted border-border transition-colors"
+          title={t("Criar novo orçamento técnico MetrikGraf para este atendimento")}
+        >
+          <Link href={novoOrcamentoHref} data-testid="inbox-novo-orcamento-btn">
+            <Calculator size={12} className="mr-1 text-accent" aria-hidden />
+            <span>{t("Novo orçamento")}</span>
+          </Link>
         </Button>
 
         {/* Etapas do Funil */}
