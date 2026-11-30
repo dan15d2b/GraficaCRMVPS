@@ -35,6 +35,7 @@ import {
   PainelEstruturaMetalon,
   computarEstruturaMetalon,
 } from "@/components/metrikgraf/orcamentos/PainelEstruturaMetalon";
+import { PainelBannerLona } from "@/components/metrikgraf/orcamentos/PainelBannerLona";
 import { PainelVisualInterativo } from "@/components/metrikgraf/orcamentos/PainelVisualInterativo";
 import { PillNav } from "@/components/metrikgraf/ui/MotionPrimitives";
 import { NumericInput } from "@/components/metrikgraf/ui/NumericInput";
@@ -802,7 +803,7 @@ export function OrcamentoEditorView({
       : opTab;
 
   return (
-    <div className="mx-auto max-w-[1480px] space-y-3.5 pb-2">
+    <div className="mx-auto w-full max-w-[1780px] px-2 sm:px-4 md:px-6 space-y-4 pb-6">
       {/* Barra Superior do Editor */}
       <div
         className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 shadow-xs"
@@ -1374,6 +1375,40 @@ export function OrcamentoEditorView({
           </div>
         </div>
 
+        {/* Barra Visual Rápida de Tipos de Orçamento */}
+        {tiposOrcamento.length > 0 && (
+          <div className="border-b pb-3">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--crm-text-subtle)" }}>
+                {t("Modelos de Orçamento (1 clique para carregar materiais e acabamentos):")}
+              </span>
+              <span className="text-[11px] font-semibold text-muted-foreground">
+                {tiposOrcamento.length} {t("modelos disponíveis")}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {tiposOrcamento.map((p) => {
+                const isSelected = activeItem.tipoOrcamentoId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleApplyTipoOrcamento(p.id)}
+                    className="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition hover:scale-102"
+                    style={{
+                      backgroundColor: isSelected ? "var(--crm-accent)" : "var(--crm-surface-muted)",
+                      borderColor: isSelected ? "var(--crm-accent)" : "var(--crm-border)",
+                      color: isSelected ? "var(--crm-accent-fg)" : "var(--crm-text)",
+                    }}
+                  >
+                    <span>{p.nome}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Comando do Item Ativo */}
         <div className="grid grid-cols-2 items-start gap-2.5 sm:grid-cols-12">
           <div className="col-span-1 sm:col-span-2">
@@ -1565,6 +1600,40 @@ export function OrcamentoEditorView({
               style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border)" }}
             >
               <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-12">
+                {/* Atalhos Rápidos de Formato */}
+                <div className="col-span-2 sm:col-span-12 flex flex-wrap items-center gap-1.5 pb-1">
+                  <span className="text-[11px] font-bold text-muted-foreground mr-1">
+                    {t("Formatos Rápidos:")}
+                  </span>
+                  {[
+                    { label: "80×120 (Banner)", w: 80, h: 120 },
+                    { label: "90×120", w: 90, h: 120 },
+                    { label: "200×100 (Faixa)", w: 200, h: 100 },
+                    { label: "60×40 (Placa)", w: 60, h: 40 },
+                    { label: "9×5 (Cartão)", w: 9, h: 5 },
+                    { label: "A6 (10×15)", w: 10, h: 15 },
+                    { label: "A5 (15×21)", w: 15, h: 21 },
+                    { label: "A4 (21×29.7)", w: 21, h: 29.7 },
+                    { label: "A3 (30×42)", w: 30, h: 42 },
+                  ].map((pr) => {
+                    const isSelected = activePlano.larguraCm === pr.w && activePlano.alturaCm === pr.h;
+                    return (
+                      <button
+                        key={pr.label}
+                        type="button"
+                        onClick={() => updateActivePlano({ larguraCm: pr.w, alturaCm: pr.h })}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition hover:scale-105 ${
+                          isSelected
+                            ? "bg-[var(--crm-accent-soft)] border-[var(--crm-accent)] text-[var(--crm-accent)]"
+                            : "bg-[var(--crm-surface)] border-[var(--crm-border)] text-[var(--crm-text)]"
+                        }`}
+                      >
+                        {pr.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <div className="col-span-2 sm:col-span-4">
                   <label className="mb-0.5 block text-[10px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
                     {t("Nome do Plano")}
@@ -2040,6 +2109,62 @@ export function OrcamentoEditorView({
               </div>
             );
           })()}
+
+          {/* PAINEL DE BANNER E LONA COM ILHÓS */}
+          {(activePlano.bannerConfig?.enabled ||
+            activePlano.lonaIlhosConfig?.enabled ||
+            activePlano.substratoNome?.toLowerCase().includes("lona") ||
+            activeItem.tituloServico?.toLowerCase().includes("banner") ||
+            activeItem.tituloServico?.toLowerCase().includes("lona")) && (
+            <div className="mt-4">
+              <PainelBannerLona
+                larguraCm={activePlano.larguraCm}
+                alturaCm={activePlano.alturaCm}
+                quantidade={activeItem.quantidade}
+                bannerConfig={activePlano.bannerConfig}
+                lonaIlhosConfig={activePlano.lonaIlhosConfig}
+                podeVerCustos={podeVerCustos}
+                onChangeBannerConfig={(patch) =>
+                  updateActivePlano({
+                    bannerConfig: {
+                      ...(activePlano.bannerConfig ?? {
+                        enabled: true,
+                        tipoBolsa: "cima_baixo",
+                        sobraBolsaCm: 6,
+                        incluirBastao: true,
+                        tipoBastao: "madeira",
+                        custoBastaoMetro: 1.2,
+                        incluirCordao: true,
+                        custoCordaoMetro: 0.4,
+                        incluirPonteiras: true,
+                        custoPonteiraPar: 0.8,
+                      }),
+                      ...patch,
+                    },
+                  })
+                }
+                onChangeLonaConfig={(patch) =>
+                  updateActivePlano({
+                    lonaIlhosConfig: {
+                      ...(activePlano.lonaIlhosConfig ?? {
+                        enabled: true,
+                        reforcoBainha: true,
+                        sobraBainhaCm: 4,
+                        modoIlhos: "espacamento",
+                        espacamentoCm: 30,
+                        quantidadeManual: 4,
+                        custoIlhosUnitario: 0.08,
+                      }),
+                      ...patch,
+                    },
+                  })
+                }
+                onApplyQuickDimensions={(w, h) =>
+                  updateActivePlano({ larguraCm: w, alturaCm: h })
+                }
+              />
+            </div>
+          )}
         </div>
       </section>
 

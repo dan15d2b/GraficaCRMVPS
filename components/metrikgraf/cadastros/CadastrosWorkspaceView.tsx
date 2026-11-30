@@ -42,6 +42,8 @@ import { FichaMaquina } from "./FichaMaquina";
 import { FichaSubstrato } from "./FichaSubstrato";
 import { PresetPickerModal } from "./PresetPickerModal";
 import { TabFormulas } from "./TabFormulas";
+import { TabTiposOrcamento, type TipoOrcamentoItem } from "./TabTiposOrcamento";
+import { Package } from "lucide-react";
 import {
   createBlankFormula,
   createFinishDefaults,
@@ -58,7 +60,7 @@ import {
   type TabId,
 } from "./types";
 
-type WorkspaceTabId = TabId | "importar";
+type WorkspaceTabId = TabId | "importar" | "tipos_orcamento";
 
 interface CadastrosApiData {
   maquinas: MachineRecord[];
@@ -67,6 +69,7 @@ interface CadastrosApiData {
   formulas: FormulaRecord[];
   centrosCustoRkw: CentroCustoRkwOption[];
   presets: PresetCatalogItem[];
+  tiposOrcamento?: TipoOrcamentoItem[];
 }
 
 function GroupedListTable<T extends { id: string; ativo: boolean }>({
@@ -236,9 +239,10 @@ function CadastrosWorkspaceInner() {
     tabParam === "substratos" ||
     tabParam === "acabamentos" ||
     tabParam === "formulas" ||
-    tabParam === "importar"
+    tabParam === "importar" ||
+    tabParam === "tipos_orcamento"
       ? tabParam
-      : "maquinas";
+      : "tipos_orcamento";
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -253,6 +257,7 @@ function CadastrosWorkspaceInner() {
   const [substrates, setSubstrates] = useState<SubstrateRecord[]>([]);
   const [finishes, setFinishes] = useState<FinishRecord[]>([]);
   const [formulas, setFormulas] = useState<FormulaRecord[]>(FORMULA_DEFAULT_SEED);
+  const [tiposOrcamento, setTiposOrcamento] = useState<TipoOrcamentoItem[]>([]);
   const [centrosRkw, setCentrosRkw] = useState<CentroCustoRkwOption[]>([]);
   const [presets, setPresets] = useState<{
     maquina: PresetCatalogItem[];
@@ -286,6 +291,7 @@ function CadastrosWorkspaceInner() {
     setSubstrates(sList);
     setFinishes(aList);
     setFormulas(fList);
+    setTiposOrcamento(data.tiposOrcamento ?? []);
 
     setDraftMachine((prev) => mList.find((m) => m.id === prev?.id) ?? mList[0] ?? null);
     setDraftSubstrate((prev) => sList.find((s) => s.id === prev?.id) ?? sList[0] ?? null);
@@ -733,6 +739,23 @@ function CadastrosWorkspaceInner() {
           onChange={setTab}
           items={[
             {
+              id: "tipos_orcamento",
+              label: t("Tipos de Orçamento (Produtos)"),
+              shortLabel: t("Tipos de Orçamento"),
+              icon: <Package className="h-3.5 w-3.5 shrink-0" />,
+              badge: (
+                <span
+                  className="rounded-md px-1.5 py-0.5 text-[10px]"
+                  style={{
+                    backgroundColor: activeTab === "tipos_orcamento" ? "var(--crm-surface)" : "rgba(0,0,0,0.05)",
+                    color: activeTab === "tipos_orcamento" ? "var(--crm-accent)" : "var(--crm-text-subtle)",
+                  }}
+                >
+                  ({tiposOrcamento.length})
+                </span>
+              ),
+            },
+            {
               id: "maquinas",
               label: t("Máquinas (9 categorias)"),
               shortLabel: t("Máquinas"),
@@ -810,7 +833,17 @@ function CadastrosWorkspaceInner() {
         />
       </div>
 
-      {activeTab === "importar" ? (
+      {activeTab === "tipos_orcamento" ? (
+        <TabTiposOrcamento
+          items={tiposOrcamento}
+          machines={machines}
+          substrates={substrates}
+          finishes={finishes}
+          onRefresh={() => {
+            void loadAll(showInactive);
+          }}
+        />
+      ) : activeTab === "importar" ? (
         <div
           className="rounded-2xl border p-5 shadow-xs"
           style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}

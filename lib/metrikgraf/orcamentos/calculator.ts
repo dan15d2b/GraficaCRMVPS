@@ -123,6 +123,8 @@ export interface CalculatedPlanoResult {
   custoImpressaoInsumos: number;
   custoMaquinaRkw: number;
   custoMetalon: number;
+  custoAcessoriosBanner?: number;
+  custoAcessoriosLona?: number;
   barrasMetalon: number;
   pesoMetalonKg: number;
   custoTotalPlano: number;
@@ -434,6 +436,8 @@ function evaluateSingleMachineOnPlano(params: {
   custoImpressaoInsumos: number;
   custoMaquinaRkw: number;
   custoMetalon: number;
+  custoAcessoriosBanner?: number;
+  custoAcessoriosLona?: number;
   barrasMetalon: number;
   pesoMetalonKg: number;
   custoTotalPlano: number;
@@ -479,6 +483,39 @@ function evaluateSingleMachineOnPlano(params: {
     custoMetalon = met.custoMaterialMetalon;
     barrasMetalon = met.totalBarrasEstoque;
     pesoMetalonKg = met.pesoTotalKg;
+  }
+
+  let custoAcessoriosBanner = 0;
+  if (plano.bannerConfig?.enabled) {
+    const bCfg = plano.bannerConfig;
+    let ladoBastaoCm = plano.larguraCm;
+    if (bCfg.tipoBolsa === "laterais") ladoBastaoCm = plano.alturaCm;
+    else if (bCfg.tipoBolsa === "lado_maior") ladoBastaoCm = Math.max(plano.larguraCm, plano.alturaCm);
+    else if (bCfg.tipoBolsa === "lado_menor") ladoBastaoCm = Math.min(plano.larguraCm, plano.alturaCm);
+
+    const metrosBastaoPorPeca = ((ladoBastaoCm + 4) * 2) / 100;
+    const totalMetrosBastao = metrosBastaoPorPeca * qty;
+    const custoBastao = bCfg.incluirBastao ? totalMetrosBastao * (bCfg.custoBastaoMetro || 1.2) : 0;
+    const custoPonteiras = bCfg.incluirPonteiras ? (2 * (bCfg.custoPonteiraPar || 0.8) * qty) : 0;
+    const metrosCordaoPorPeca = (ladoBastaoCm + 50) / 100;
+    const custoCordao = bCfg.incluirCordao ? (metrosCordaoPorPeca * (bCfg.custoCordaoMetro || 0.4) * qty) : 0;
+    custoAcessoriosBanner = round(custoBastao + custoPonteiras + custoCordao, 2);
+  }
+
+  let custoAcessoriosLona = 0;
+  if (plano.lonaIlhosConfig?.enabled) {
+    const lCfg = plano.lonaIlhosConfig;
+    let qtdIlhosPorPeca = 4;
+    if (lCfg.modoIlhos === "espacamento") {
+      const perimetroCm = 2 * (plano.larguraCm + plano.alturaCm);
+      const esp = Math.max(10, lCfg.espacamentoCm || 30);
+      qtdIlhosPorPeca = Math.max(4, Math.ceil(perimetroCm / esp));
+    } else if (lCfg.modoIlhos === "cantos") {
+      qtdIlhosPorPeca = 4;
+    } else if (lCfg.modoIlhos === "manual") {
+      qtdIlhosPorPeca = Math.max(0, lCfg.quantidadeManual || 4);
+    }
+    custoAcessoriosLona = round(qtdIlhosPorPeca * (lCfg.custoIlhosUnitario || 0.08) * qty, 2);
   }
 
   if (substrate.formato_tipo === "chapa") {
@@ -571,11 +608,18 @@ function evaluateSingleMachineOnPlano(params: {
       custoImpressaoInsumos,
       custoMaquinaRkw,
       custoMetalon,
+      custoAcessoriosBanner,
+      custoAcessoriosLona,
       barrasMetalon,
       pesoMetalonKg,
       custoTotalPlano: round(
-        custoSubstrato + custoImpressaoInsumos + custoMaquinaRkw + custoMetalon,
-        2
+        custoSubstrato +
+          custoImpressaoInsumos +
+          custoMaquinaRkw +
+          custoMetalon +
+          custoAcessoriosBanner +
+          custoAcessoriosLona,
+        2,
       ),
       pecasPorFolha: chapaRes.bandejas.length,
       folhasLiquidas: chapaRes.chapasInteirasNecessarias,
@@ -629,11 +673,18 @@ function evaluateSingleMachineOnPlano(params: {
       custoImpressaoInsumos,
       custoMaquinaRkw,
       custoMetalon,
+      custoAcessoriosBanner,
+      custoAcessoriosLona,
       barrasMetalon,
       pesoMetalonKg,
       custoTotalPlano: round(
-        custoSubstrato + custoImpressaoInsumos + custoMaquinaRkw + custoMetalon,
-        2
+        custoSubstrato +
+          custoImpressaoInsumos +
+          custoMaquinaRkw +
+          custoMetalon +
+          custoAcessoriosBanner +
+          custoAcessoriosLona,
+        2,
       ),
       pecasPorFolha: bobRes.colunasPorBoca,
       folhasLiquidas: 0,
@@ -848,9 +899,17 @@ function evaluateSingleMachineOnPlano(params: {
     custoImpressaoInsumos: resConsumo.custoImpressaoInsumos,
     custoMaquinaRkw: resConsumo.custoHoraMaquinaRkw,
     custoMetalon,
+    custoAcessoriosBanner,
+    custoAcessoriosLona,
     barrasMetalon,
     pesoMetalonKg,
-    custoTotalPlano: round(resConsumo.custoTotalPlano + custoMetalon, 2),
+    custoTotalPlano: round(
+      resConsumo.custoTotalPlano +
+        custoMetalon +
+        custoAcessoriosBanner +
+        custoAcessoriosLona,
+      2,
+    ),
     pecasPorFolha: resConsumo.pecasOuPaginasPorFolhaMaquina,
     folhasLiquidas: resConsumo.folhasOuChapasLiquidasMaquina,
     folhasBrutas: resConsumo.folhasOuChapasBrutasMaquina,

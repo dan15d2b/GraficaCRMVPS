@@ -327,15 +327,22 @@ export async function listarCadastrosCompletoOrg(
     .eq("organization_id", organizationId)
     .order("escopo")
     .order("codigo");
+  let prodQ = supabase
+    .from("catalog_products")
+    .select("id, codigo, nome, descricao, categoria, preco_cents, config_tecnica_grafica, ativo")
+    .eq("organization_id", organizationId)
+    .order("categoria")
+    .order("nome");
 
   if (!includeInactive) {
     maqQ = maqQ.eq("ativo", true);
     subQ = subQ.eq("ativo", true);
     acabQ = acabQ.eq("ativo", true);
     frmQ = frmQ.eq("ativo", true);
+    prodQ = prodQ.eq("ativo", true);
   }
 
-  const [maqRes, subRes, acabRes, frmRes, ccRes, presets] = await Promise.all([
+  const [maqRes, subRes, acabRes, frmRes, ccRes, prodRes, presets] = await Promise.all([
     maqQ,
     subQ,
     acabQ,
@@ -347,6 +354,7 @@ export async function listarCadastrosCompletoOrg(
       .eq("ativo", true)
       .eq("tipo_centro", "produtivo")
       .order("codigo"),
+    prodQ,
     listarPresetsCatalogoOrg(supabase),
   ]);
 
@@ -355,12 +363,14 @@ export async function listarCadastrosCompletoOrg(
   if (acabRes.error) throwPgError(acabRes.error, "listar acabamentos");
   if (frmRes.error) throwPgError(frmRes.error, "listar fórmulas");
   if (ccRes.error) throwPgError(ccRes.error, "listar centros RKW");
+  if (prodRes.error) throwPgError(prodRes.error, "listar tipos de orçamento");
 
   return {
     maquinas: (maqRes.data ?? []).map((r) => mapMachineRow(r as Record<string, unknown>)),
     substratos: (subRes.data ?? []).map((r) => mapSubstrateRow(r as Record<string, unknown>)),
     acabamentos: (acabRes.data ?? []).map((r) => mapFinishRow(r as Record<string, unknown>)),
     formulas: (frmRes.data ?? []).map((r) => mapFormulaRow(r as Record<string, unknown>)),
+    tiposOrcamento: (prodRes.data ?? []) as any[],
     centrosCustoRkw: (ccRes.data ?? []).map((c) => ({
       id: String(c.id),
       codigo: String(c.codigo),

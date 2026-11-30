@@ -247,6 +247,8 @@ export function createBlankPlanoOrcamento(
     horasMaquinaOverride: null,
     custoUnitarioSubstratoOverride: null,
     custoHoraRkwOverride: null,
+    bannerConfig: patch?.bannerConfig,
+    lonaIlhosConfig: patch?.lonaIlhosConfig,
     ...patch,
   };
 }
@@ -281,6 +283,19 @@ export function createOrcamentoItemFromProduto(
     (Boolean(subMatch?.regras_calculo_json?.permite_bandeja_acm) ||
       subMatch?.nome.toLowerCase().includes("acm"));
 
+  const isBanner = Boolean(
+    produto?.nome?.toLowerCase().includes("banner") ||
+      planoTpl?.nome?.toLowerCase().includes("banner") ||
+      (produto as unknown as { tipo_produto?: string })?.tipo_produto === "banner",
+  );
+
+  const isLonaIlhos = Boolean(
+    !isBanner &&
+      (produto?.nome?.toLowerCase().includes("lona") ||
+        planoTpl?.nome?.toLowerCase().includes("lona") ||
+        (produto as unknown as { tipo_produto?: string })?.tipo_produto === "lona_ilhos"),
+  );
+
   const plano = createBlankPlanoOrcamento({
     nome: planoTpl?.nome || `Plano #${ordem}`,
     substratoPerfilKey: profileMatch.group?.profileKey ?? null,
@@ -290,11 +305,36 @@ export function createOrcamentoItemFromProduto(
     substratoNome: subMatch?.nome ?? planoTpl?.substrato_nome ?? null,
     maquinaCodigo: maqMatch ? maqMatch.preset_origem_codigo || maqMatch.id : (planoTpl?.maquina_codigo ?? null),
     maquinaNome: maqMatch?.nome ?? planoTpl?.maquina_nome ?? null,
-    larguraCm: planoTpl ? Math.max(1, Math.round((planoTpl.largura_mm / 10) * 100) / 100) : 21,
-    alturaCm: planoTpl ? Math.max(1, Math.round((planoTpl.altura_mm / 10) * 100) / 100) : 29.7,
+    larguraCm: planoTpl ? Math.max(1, Math.round((planoTpl.largura_mm / 10) * 100) / 100) : isBanner ? 80 : 21,
+    alturaCm: planoTpl ? Math.max(1, Math.round((planoTpl.altura_mm / 10) * 100) / 100) : isBanner ? 120 : 29.7,
     paginasOuVias: 1,
     ehPaginado: Boolean(produto?.exige_paginas),
     cores: planoTpl?.cores || "4x4",
+    bannerConfig: isBanner
+      ? {
+          enabled: true,
+          tipoBolsa: "cima_baixo",
+          sobraBolsaCm: 6,
+          incluirBastao: true,
+          tipoBastao: "madeira",
+          custoBastaoMetro: 1.2,
+          incluirCordao: true,
+          custoCordaoMetro: 0.4,
+          incluirPonteiras: true,
+          custoPonteiraPar: 0.8,
+        }
+      : undefined,
+    lonaIlhosConfig: isLonaIlhos
+      ? {
+          enabled: true,
+          reforcoBainha: true,
+          sobraBainhaCm: 4,
+          modoIlhos: "espacamento",
+          espacamentoCm: 30,
+          quantidadeManual: 4,
+          custoIlhosUnitario: 0.08,
+        }
+      : undefined,
     chapaConfig: isChapa
       ? {
           tipoServico: isAcm ? "bandeja_acm" : "chapa_plana",

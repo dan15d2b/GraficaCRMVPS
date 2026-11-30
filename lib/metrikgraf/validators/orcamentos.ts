@@ -49,6 +49,31 @@ export const ChapaAcmConfigSchema = z.object({
   margemBordaChapaMm: z.number().finite().min(0).max(100).default(15),
 });
 
+export const BannerConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  tipoBolsa: z.enum(["cima_baixo", "laterais", "lado_maior", "lado_menor", "sem_bolsa"]).default("cima_baixo"),
+  sobraBolsaCm: z.number().finite().min(0).max(30).default(6),
+  incluirBastao: z.boolean().default(true),
+  tipoBastao: z.enum(["madeira", "aluminio"]).default("madeira"),
+  custoBastaoMetro: z.number().finite().min(0).default(1.20),
+  incluirCordao: z.boolean().default(true),
+  custoCordaoMetro: z.number().finite().min(0).default(0.40),
+  incluirPonteiras: z.boolean().default(true),
+  custoPonteiraPar: z.number().finite().min(0).default(0.80),
+});
+export type BannerConfig = z.infer<typeof BannerConfigSchema>;
+
+export const LonaIlhosConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  reforcoBainha: z.boolean().default(true),
+  sobraBainhaCm: z.number().finite().min(0).max(20).default(4),
+  modoIlhos: z.enum(["espacamento", "cantos", "manual"]).default("espacamento"),
+  espacamentoCm: z.number().finite().min(10).max(200).default(30),
+  quantidadeManual: z.number().int().min(0).default(4),
+  custoIlhosUnitario: z.number().finite().min(0).default(0.08),
+});
+export type LonaIlhosConfig = z.infer<typeof LonaIlhosConfigSchema>;
+
 export const EstruturaMetalonConfigSchema = z.object({
   enabled: z.boolean().default(false),
   perfilLarguraMm: z.number().finite().min(10).max(200).default(20),
@@ -88,6 +113,8 @@ export const OrcamentoPlanoDraftSchema = z.object({
   custoHoraRkwOverride: z.number().finite().min(0).nullable().default(null),
   chapaConfig: ChapaAcmConfigSchema.optional(),
   metalonConfig: EstruturaMetalonConfigSchema.optional(),
+  bannerConfig: BannerConfigSchema.optional(),
+  lonaIlhosConfig: LonaIlhosConfigSchema.optional(),
 });
 export type OrcamentoPlanoDraft = z.infer<typeof OrcamentoPlanoDraftSchema>;
 
