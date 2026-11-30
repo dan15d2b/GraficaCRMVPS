@@ -164,21 +164,13 @@ export function FichaSubstrato({
   return (
     <div className="space-y-5">
       <FichaHeader
-        title={t("Ficha Técnica Dinâmica (Por Tipo)")}
+        title={t("Ficha Técnica do Substrato")}
         categoryLabel={t(familyMeta.label)}
         badgeColor={badgeColor}
         isNew={substrate.isNew}
         presetCode={substrate.preset_origem_codigo}
         ativo={substrate.ativo}
         onToggleAtivo={() => onChange({ ...substrate, ativo: !substrate.ativo })}
-      />
-
-      <PresetImportBar
-        presets={presets}
-        activeFamilia={familia}
-        currentCodigo={substrate.preset_origem_codigo}
-        onSelectPreset={onImportPreset}
-        onOpenModal={onOpenPresetModal}
       />
 
       <SectionCard>

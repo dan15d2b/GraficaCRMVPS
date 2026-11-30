@@ -78,6 +78,7 @@ function GroupedListTable<T extends { id: string; ativo: boolean }>({
   columns,
   selectedId,
   onSelect,
+  onOpen,
   emptyTitle,
   emptyAction,
 }: {
@@ -92,6 +93,7 @@ function GroupedListTable<T extends { id: string; ativo: boolean }>({
   }>;
   selectedId: string | null;
   onSelect: (item: T) => void;
+  onOpen?: (item: T) => void;
   emptyTitle: string;
   emptyAction?: React.ReactNode;
 }) {
@@ -191,7 +193,8 @@ function GroupedListTable<T extends { id: string; ativo: boolean }>({
                         <tr
                           key={item.id}
                           onClick={() => onSelect(item)}
-                          onDoubleClick={() => onSelect(item)}
+                          onDoubleClick={() => (onOpen ? onOpen(item) : onSelect(item))}
+                          title={t("Duplo clique para abrir as configurações")}
                           className="cursor-pointer border-b last:border-b-0 text-sm transition hover:bg-[var(--crm-surface-muted)]/60"
                           style={{
                             borderColor: "var(--crm-border)",
@@ -253,6 +256,7 @@ function CadastrosWorkspaceInner() {
   const [showInactive, setShowInactive] = useState(false);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
   const [machineTypePickerOpen, setMachineTypePickerOpen] = useState(false);
+  const [fichaOpen, setFichaOpen] = useState(false);
 
   const [machines, setMachines] = useState<MachineRecord[]>([]);
   const [substrates, setSubstrates] = useState<SubstrateRecord[]>([]);
@@ -338,6 +342,7 @@ function CadastrosWorkspaceInner() {
   }, [applyServerSnapshot, t]);
 
   const setTab = (tab: WorkspaceTabId) => {
+    setFichaOpen(false);
     router.push(`/app/cadastros-tecnicos?tab=${tab}`);
   };
 
@@ -350,6 +355,7 @@ function CadastrosWorkspaceInner() {
     const base = createMachineDefaultsForFamily(familyId);
     setDraftMachine({ ...base, id: `new-maq-${Date.now()}`, isNew: true });
     setMachineTypePickerOpen(false);
+    setFichaOpen(true);
   };
 
   const handleSaveMachine = async () => {
@@ -412,6 +418,7 @@ function CadastrosWorkspaceInner() {
   const handleNewSubstrate = () => {
     const base = createSubstrateDefaultsForFamily("chapas_rigidas");
     setDraftSubstrate({ ...base, id: `new-sub-${Date.now()}`, isNew: true });
+    setFichaOpen(true);
   };
 
   const handleSaveSubstrate = async () => {
@@ -854,118 +861,93 @@ function CadastrosWorkspaceInner() {
           onDuplicate={handleDuplicateFormula}
           onDelete={() => void handleDeleteFormula()}
         />
-      ) : (
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,0.88fr)_minmax(0,1.12fr)]">
-          <div
-            className="flex flex-col rounded-2xl border p-5 shadow-xs xl:sticky xl:top-20 xl:self-start"
-            style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
-          >
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold" style={{ color: "var(--crm-text)" }}>
-                  {activeTab === "maquinas"
-                    ? t("Parque de Máquinas Cadastrado")
-                    : activeTab === "substratos"
-                      ? t("Substratos & Materiais por Tipo")
-                      : t("Acabamentos & Processos Cadastrados")}
-                </h3>
-                <p className="text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
-                  {activeTab === "maquinas"
-                    ? t("Custo-hora sincronizado automaticamente com o Mapa RKW")
-                    : activeTab === "substratos"
-                      ? t("Tamanhos dinâmicos de folha, bobina, chapa e ACM/Metalon")
-                      : t("Processos vinculados a máquinas, setup e fórmulas técnicas")}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={importingBatch}
-                  onClick={() =>
-                    void handleBatchImportToDb(
-                      activeTab === "maquinas"
-                        ? "maquina"
-                        : activeTab === "substratos"
-                          ? "substrato"
-                          : "acabamento"
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition hover:opacity-85"
-                  style={{
-                    borderColor: "var(--crm-border-strong)",
-                    backgroundColor: "var(--crm-surface-muted)",
-                    color: "var(--crm-text)",
-                  }}
-                  title={t("Importar presets faltantes do Catálogo Mestre para o banco")}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {importingBatch ? t("Importando...") : t("Importar Catálogo")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={
-                    activeTab === "maquinas"
-                      ? handleNewMachine
-                      : activeTab === "substratos"
-                        ? handleNewSubstrate
-                        : handleNewFinish
-                  }
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-xs transition hover:opacity-90"
-                  style={{ backgroundColor: "var(--crm-accent)", color: "var(--crm-accent-fg)" }}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {activeTab === "maquinas"
-                    ? t("Nova Máquina")
-                    : activeTab === "substratos"
-                      ? t("Novo Substrato")
-                      : t("Novo Processo")}
-                </button>
-              </div>
+      ) : !fichaOpen ? (
+        <div
+          className="flex flex-col rounded-2xl border p-5 shadow-xs"
+          style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold" style={{ color: "var(--crm-text)" }}>
+                {activeTab === "maquinas"
+                  ? t("Parque de Máquinas")
+                  : activeTab === "substratos"
+                    ? t("Substratos, Chapas & Materiais")
+                    : t("Acabamentos & Processos")}
+              </h3>
+              <p className="text-xs" style={{ color: "var(--crm-text-subtle)" }}>
+                {t("Dê um duplo clique em qualquer linha para abrir as configurações completas.")}
+              </p>
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <div
-                className="flex flex-1 min-w-[200px] items-center gap-2 rounded-lg border px-2.5 py-1.5"
-                style={{
-                  borderColor: "var(--crm-border-strong)",
-                  backgroundColor: "var(--crm-surface-muted)",
-                }}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={
+                  activeTab === "maquinas"
+                    ? handleNewMachine
+                    : activeTab === "substratos"
+                      ? handleNewSubstrate
+                      : handleNewFinish
+                }
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold shadow-xs transition hover:opacity-90"
+                style={{ backgroundColor: "var(--crm-accent)", color: "var(--crm-accent-fg)" }}
               >
-                <Search className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--crm-text-subtle)" }} />
-                <input
-                  type="text"
-                  value={searchQ}
-                  onChange={(e) => setSearchQ(e.target.value)}
-                  placeholder={t("Filtrar por nome ou categoria...")}
-                  className="w-full bg-transparent text-xs outline-hidden"
-                  style={{ color: "var(--crm-text)" }}
-                />
-              </div>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px]" style={{ color: "var(--crm-text-muted)" }}>
-                <input
-                  type="checkbox"
-                  checked={showInactive}
-                  onChange={(e) => {
-                    const next = e.target.checked;
-                    setShowInactive(next);
-                    void loadAll(next);
-                  }}
-                  className="accent-[var(--crm-accent)]"
-                />
-                {t("Exibir inativos")}
-              </label>
+                <Plus className="h-4 w-4" />
+                {activeTab === "maquinas"
+                  ? t("Nova Máquina")
+                  : activeTab === "substratos"
+                    ? t("Novo Substrato")
+                    : t("Novo Processo")}
+              </button>
             </div>
+          </div>
 
-            <div className="mt-3 max-h-[calc(100vh-16rem)] overflow-y-auto pr-2">
-              {activeTab === "maquinas" && (
-                <GroupedListTable
-                  items={filteredMachines}
-                  groups={MACHINE_FAMILIES.map((f) => ({ id: f.id, shortLabel: f.shortLabel }))}
-                  getGroupId={(m) => resolveMachineFamily(m.categoria)}
-                  selectedId={draftMachine?.id ?? null}
-                  onSelect={(m) => setDraftMachine({ ...m, isNew: false })}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <div
+              className="flex flex-1 min-w-[220px] items-center gap-2 rounded-xl border px-3 py-2"
+              style={{
+                borderColor: "var(--crm-border-strong)",
+                backgroundColor: "var(--crm-surface-muted)",
+              }}
+            >
+              <Search className="h-4 w-4 shrink-0" style={{ color: "var(--crm-text-subtle)" }} />
+              <input
+                type="text"
+                value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
+                placeholder={t("Filtrar por nome ou categoria...")}
+                className="w-full bg-transparent text-sm outline-hidden"
+                style={{ color: "var(--crm-text)" }}
+              />
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium" style={{ color: "var(--crm-text-muted)" }}>
+              <input
+                type="checkbox"
+                checked={showInactive}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setShowInactive(next);
+                  void loadAll(next);
+                }}
+                className="accent-[var(--crm-accent)]"
+              />
+              {t("Exibir inativos")}
+            </label>
+          </div>
+
+          <div className="mt-4">
+            {activeTab === "maquinas" && (
+              <GroupedListTable
+                items={filteredMachines}
+                groups={MACHINE_FAMILIES.map((f) => ({ id: f.id, shortLabel: f.shortLabel }))}
+                getGroupId={(m) => resolveMachineFamily(m.categoria)}
+                selectedId={draftMachine?.id ?? null}
+                onSelect={(m) => setDraftMachine({ ...m, isNew: false })}
+                onOpen={(m) => {
+                  setDraftMachine({ ...m, isNew: false });
+                  setFichaOpen(true);
+                }}
                   emptyTitle={t("Nenhuma máquina encontrada com este filtro (ou catálogo ainda vazio).")}
                   emptyAction={
                     machines.length === 0 ? (
@@ -1035,6 +1017,10 @@ function CadastrosWorkspaceInner() {
                   getGroupId={(s) => resolveSubstrateFamily(s.categoria)}
                   selectedId={draftSubstrate?.id ?? null}
                   onSelect={(s) => setDraftSubstrate({ ...s, isNew: false })}
+                  onOpen={(s) => {
+                    setDraftSubstrate({ ...s, isNew: false });
+                    setFichaOpen(true);
+                  }}
                   emptyTitle={t("Nenhum substrato encontrado.")}
                   emptyAction={
                     substrates.length === 0 ? (
@@ -1054,16 +1040,31 @@ function CadastrosWorkspaceInner() {
                     {
                       key: "nome",
                       label: t("SUBSTRATO"),
-                      render: (s) => (
-                        <div className="min-w-0">
-                          <div className="truncate font-semibold" style={{ color: "var(--crm-text)" }}>
-                            {s.nome}
+                      render: (s) => {
+                        const extras = Array.isArray((s.regras_calculo_json as Record<string, unknown> | undefined)?.variacoes_extras)
+                          ? ((s.regras_calculo_json as Record<string, unknown>).variacoes_extras as unknown[]).length
+                          : 0;
+                        return (
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate font-semibold" style={{ color: "var(--crm-text)" }}>
+                                {s.nome}
+                              </span>
+                              {extras > 0 && (
+                                <span
+                                  className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold"
+                                  style={{ backgroundColor: "var(--crm-accent-soft)", color: "var(--crm-accent)" }}
+                                >
+                                  {extras + 1} {t("variações")}
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate text-xs" style={{ color: "var(--crm-text-subtle)" }}>
+                              {s.formato_tipo} • {s.unidade_compra} → {s.unidade_consumo}
+                            </div>
                           </div>
-                          <div className="truncate text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
-                            {s.formato_tipo} • {s.unidade_compra} → {s.unidade_consumo}
-                          </div>
-                        </div>
-                      ),
+                        );
+                      },
                     },
                     {
                       key: "dim",
@@ -1109,6 +1110,10 @@ function CadastrosWorkspaceInner() {
                   getGroupId={(f) => f.categoria}
                   selectedId={draftFinish?.id ?? null}
                   onSelect={(f) => setDraftFinish({ ...f, isNew: false })}
+                  onOpen={(f) => {
+                    setDraftFinish({ ...f, isNew: false });
+                    setFichaOpen(true);
+                  }}
                   emptyTitle={t("Nenhum acabamento encontrado.")}
                   emptyAction={
                     finishes.length === 0 ? (
@@ -1172,11 +1177,28 @@ function CadastrosWorkspaceInner() {
               )}
             </div>
           </div>
-
-          <div
-            className="rounded-2xl border p-5 sm:p-6 shadow-xs"
-            style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
-          >
+      ) : (
+        <div
+          className="rounded-2xl border p-5 sm:p-6 shadow-xs space-y-4"
+          style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
+        >
+          <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: "var(--crm-border)" }}>
+            <button
+              type="button"
+              onClick={() => setFichaOpen(false)}
+              className="inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-bold transition hover:opacity-85"
+              style={{
+                borderColor: "var(--crm-border-strong)",
+                backgroundColor: "var(--crm-surface-muted)",
+                color: "var(--crm-text)",
+              }}
+            >
+              ← {t("Voltar para a Lista")}
+            </button>
+            <span className="text-xs font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
+              {t("Edição completa em tela ampla")}
+            </span>
+          </div>
             {activeTab === "maquinas" &&
               (draftMachine ? (
                 <FichaMaquina
@@ -1242,7 +1264,6 @@ function CadastrosWorkspaceInner() {
                   newLabel={t("Novo Processo")}
                 />
               ))}
-          </div>
         </div>
       )}
 
