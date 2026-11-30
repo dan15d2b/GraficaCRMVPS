@@ -378,7 +378,7 @@ export function PainelAcabamentosEspeciais({
                 </label>
                 <NumericInput
                   value={bCfg.sobraBolsaCm}
-                  onChange={(v) => onChangeBannerConfig({ sobraBolsaCm: v ?? 10 })}
+                  onValueChange={(v: number) => onChangeBannerConfig({ sobraBolsaCm: v ?? 10 })}
                   className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs"
                 />
                 <span className="text-[10px]" style={{ color: "var(--crm-text-muted)" }}>
@@ -505,7 +505,7 @@ export function PainelAcabamentosEspeciais({
                 </label>
                 <NumericInput
                   value={lCfg.espacamentoCm}
-                  onChange={(v) => onChangeLonaConfig({ espacamentoCm: v ?? 30 })}
+                  onValueChange={(v: number) => onChangeLonaConfig({ espacamentoCm: v ?? 30 })}
                   className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs"
                 />
               </div>
@@ -626,7 +626,7 @@ export function PainelAcabamentosEspeciais({
                   </label>
                   <NumericInput
                     value={fCfg.espacamentoTirasCm}
-                    onChange={(v) => onChangeFitaConfig({ espacamentoTirasCm: v ?? 30 })}
+                    onValueChange={(v: number) => onChangeFitaConfig({ espacamentoTirasCm: v ?? 30 })}
                     className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs"
                   />
                 </div>
@@ -639,7 +639,7 @@ export function PainelAcabamentosEspeciais({
                   </label>
                   <NumericInput
                     value={fCfg.metragemManual}
-                    onChange={(v) => onChangeFitaConfig({ metragemManual: v ?? 0 })}
+                    onValueChange={(v: number) => onChangeFitaConfig({ metragemManual: v ?? 0 })}
                     className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs"
                   />
                 </div>
@@ -651,7 +651,7 @@ export function PainelAcabamentosEspeciais({
                 </label>
                 <NumericInput
                   value={fCfg.custoMetroLinear}
-                  onChange={(v) => onChangeFitaConfig({ custoMetroLinear: v ?? 1.8 })}
+                  onValueChange={(v: number) => onChangeFitaConfig({ custoMetroLinear: v ?? 1.8 })}
                   className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs"
                 />
               </div>
@@ -672,7 +672,7 @@ export function PainelAcabamentosEspeciais({
                   <span>{metrosFitaPorPeca.toFixed(2)} m</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>{t("Total metros ({0} peças)", [String(qty)])}:</span>
+                  <span>{t("Total metros")} ({qty} {t("peças")}):</span>
                   <span>{(metrosFitaPorPeca * qty).toFixed(2)} m</span>
                 </div>
               </div>
@@ -873,7 +873,7 @@ export function PainelAcabamentosEspeciais({
                 </label>
                 <NumericInput
                   value={eCfg.paginasMiolo}
-                  onChange={(v) => onChangeEditorialConfig({ paginasMiolo: v ?? 80 })}
+                  onValueChange={(v: number) => onChangeEditorialConfig({ paginasMiolo: v ?? 80 })}
                   className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs"
                 />
               </div>
@@ -902,7 +902,7 @@ export function PainelAcabamentosEspeciais({
                 </label>
                 <NumericInput
                   value={eCfg.larguraOrelhaCm}
-                  onChange={(v) => onChangeEditorialConfig({ larguraOrelhaCm: v ?? 7 })}
+                  onValueChange={(v: number) => onChangeEditorialConfig({ larguraOrelhaCm: v ?? 7 })}
                   className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs"
                 />
               </div>

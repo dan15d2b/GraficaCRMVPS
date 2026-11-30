@@ -235,13 +235,13 @@ function CadastrosWorkspaceInner() {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab") as WorkspaceTabId | null;
   const activeTab: WorkspaceTabId =
+    tabParam === "maquinas" ||
     tabParam === "substratos" ||
     tabParam === "acabamentos" ||
     tabParam === "formulas" ||
-    tabParam === "importar" ||
     tabParam === "tipos_orcamento"
       ? tabParam
-      : "tipos_orcamento";
+      : "maquinas";
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);

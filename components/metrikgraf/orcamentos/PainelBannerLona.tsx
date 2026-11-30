@@ -96,6 +96,10 @@ export function PainelBannerLona({
     espacamentoCm: 30,
     quantidadeManual: 4,
     custoIlhosUnitario: 0.08,
+    incluirCordaoReforco: true,
+    custoCordaoMetro: 0.4,
+    incluirAbracadeiras: false,
+    custoAbracadeiraUnitario: 0.15,
   };
 
   const perimetroTotalCm = 2 * (larguraCm + alturaCm);

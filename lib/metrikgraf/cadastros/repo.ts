@@ -302,6 +302,7 @@ export async function listarCadastrosCompletoOrg(
   formulas: FormulaRecord[];
   centrosCustoRkw: CentroCustoRkwOption[];
   presets: PresetCatalogItem[];
+  tiposOrcamento?: any[];
 }> {
   let maqQ = supabase
     .from("mg_maquinas")
