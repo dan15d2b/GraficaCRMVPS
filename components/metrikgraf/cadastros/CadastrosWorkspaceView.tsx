@@ -191,7 +191,8 @@ function GroupedListTable<T extends { id: string; ativo: boolean }>({
                         <tr
                           key={item.id}
                           onClick={() => onSelect(item)}
-                          className="cursor-pointer border-b last:border-b-0 transition"
+                          onDoubleClick={() => onSelect(item)}
+                          className="cursor-pointer border-b last:border-b-0 text-sm transition hover:bg-[var(--crm-surface-muted)]/60"
                           style={{
                             borderColor: "var(--crm-border)",
                             backgroundColor: active ? "var(--crm-accent-soft)" : "transparent",
@@ -251,6 +252,7 @@ function CadastrosWorkspaceInner() {
   const [searchQ, setSearchQ] = useState("");
   const [showInactive, setShowInactive] = useState(false);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
+  const [machineTypePickerOpen, setMachineTypePickerOpen] = useState(false);
 
   const [machines, setMachines] = useState<MachineRecord[]>([]);
   const [substrates, setSubstrates] = useState<SubstrateRecord[]>([]);
@@ -341,8 +343,13 @@ function CadastrosWorkspaceInner() {
 
   /* ─── MÁQUINAS ─── */
   const handleNewMachine = () => {
-    const base = createMachineDefaultsForFamily("digital_folha");
+    setMachineTypePickerOpen(true);
+  };
+
+  const handleCreateMachineOfFamily = (familyId: (typeof MACHINE_FAMILIES)[number]["id"]) => {
+    const base = createMachineDefaultsForFamily(familyId);
     setDraftMachine({ ...base, id: `new-maq-${Date.now()}`, isNew: true });
+    setMachineTypePickerOpen(false);
   };
 
   const handleSaveMachine = async () => {
@@ -867,7 +874,7 @@ function CadastrosWorkspaceInner() {
                     ? t("Custo-hora sincronizado automaticamente com o Mapa RKW")
                     : activeTab === "substratos"
                       ? t("Tamanhos dinâmicos de folha, bobina, chapa e ACM/Metalon")
-                      : t("Processos vinculados a máquinas, setup e fórmulas AST")}
+                      : t("Processos vinculados a máquinas, setup e fórmulas técnicas")}
                 </p>
               </div>
 
@@ -945,7 +952,7 @@ function CadastrosWorkspaceInner() {
                     setShowInactive(next);
                     void loadAll(next);
                   }}
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Exibir inativos")}
               </label>
@@ -1281,6 +1288,53 @@ function CadastrosWorkspaceInner() {
           onClose={() => setPresetModalOpen(false)}
           onSelect={handleImportSinglePreset}
         />
+      )}
+
+      {machineTypePickerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div
+            className="w-full max-w-2xl rounded-2xl border p-6 shadow-2xl"
+            style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+          >
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: "var(--crm-border)" }}>
+              <div>
+                <h3 className="text-base font-bold" style={{ color: "var(--crm-text)" }}>
+                  {t("Escolha o Tipo de Máquina")}
+                </h3>
+                <p className="text-xs" style={{ color: "var(--crm-text-muted)" }}>
+                  {t("Cada tipo carrega os campos técnicos e regras de cálculo específicos daquela categoria.")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMachineTypePickerOpen(false)}
+                className="rounded-lg px-2 py-1 text-sm font-bold hover:opacity-75"
+                style={{ color: "var(--crm-text-subtle)" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {MACHINE_FAMILIES.map((fam) => (
+                <button
+                  key={fam.id}
+                  type="button"
+                  onClick={() => handleCreateMachineOfFamily(fam.id)}
+                  className="flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition hover:border-[var(--crm-accent)] hover:bg-[var(--crm-accent-soft)]/50"
+                  style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border)" }}
+                >
+                  <span className="text-sm font-bold" style={{ color: "var(--crm-text)" }}>
+                    {fam.label}
+                  </span>
+                  <span className="text-xs" style={{ color: "var(--crm-text-muted)" }}>
+                    {fam.shortLabel}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -51,6 +51,11 @@ import {
   resolveSubstrateFamily,
 } from "@/lib/metrikgraf/catalog/categories";
 import {
+  filtrarMaquinasCompativeis,
+  filtrarSubstratosCompativeis,
+  resolverMotorOrcamento,
+} from "@/lib/metrikgraf/orcamentos/compatibilidade";
+import {
   buildSubstrateProfileGroups,
   findProfileForSubstrateCode,
 } from "@/lib/metrikgraf/catalog/substrateVariations";
@@ -400,9 +405,31 @@ export function OrcamentoEditorView({
   const activeCalcItem = calculado.itens[safeItemIdx] ?? calculado.itens[0];
   const activeCalcPlano = activeCalcItem?.planos[safePlanoIdx] ?? activeCalcItem?.planos[0];
 
+  const activeProdutoTipo = useMemo(
+    () => tiposOrcamento.find((p) => p.id === activeItem.tipoOrcamentoId) ?? null,
+    [tiposOrcamento, activeItem.tipoOrcamentoId],
+  );
+
+  const activeRegraMotor = useMemo(
+    () =>
+      resolverMotorOrcamento({
+        motorExplicito:
+          (activeProdutoTipo as unknown as { motor_calculo?: string } | null)?.motor_calculo ?? null,
+        categoria: activeProdutoTipo?.categoria ?? null,
+        nomeProduto: activeProdutoTipo?.nome ?? null,
+        tituloServico: activeItem.tituloServico,
+      }),
+    [activeProdutoTipo, activeItem.tituloServico],
+  );
+
+  const compatibleSubstrates = useMemo(
+    () => filtrarSubstratosCompativeis(catalog.substrates, activeRegraMotor),
+    [catalog.substrates, activeRegraMotor],
+  );
+
   const substrateGroups = useMemo(
-    () => buildSubstrateProfileGroups(catalog.substrates),
-    [catalog.substrates],
+    () => buildSubstrateProfileGroups(compatibleSubstrates),
+    [compatibleSubstrates],
   );
 
   const activeSubResolution = useMemo(() => {
@@ -747,15 +774,19 @@ export function OrcamentoEditorView({
 
   const machineOptions = useMemo(() => {
     const familyLabelById = new Map(MACHINE_FAMILIES.map((f) => [f.id, f.label]));
-    return catalog.machines
-      .filter((m) => m.ativo)
-      .map((m) => ({
-        value: m.preset_origem_codigo || m.id,
-        label: m.nome,
-        group: familyLabelById.get(resolveMachineFamily(m.categoria)) ?? t("Outros"),
-        rightText: podeVerCustos ? `${formatBRL(m.custo_hora_rkw_efetivo ?? 0)}/h` : undefined,
-      }));
-  }, [catalog.machines, podeVerCustos, t]);
+    const activeMachines = catalog.machines.filter((m) => m.ativo);
+    const compatible = filtrarMaquinasCompativeis(
+      activeMachines,
+      activeRegraMotor,
+      activeCalcPlano?.substratoTipo ?? null,
+    );
+    return compatible.map((m) => ({
+      value: m.preset_origem_codigo || m.id,
+      label: m.nome,
+      group: familyLabelById.get(resolveMachineFamily(m.categoria)) ?? t("Outros"),
+      rightText: podeVerCustos ? `${formatBRL(m.custo_hora_rkw_efetivo ?? 0)}/h` : undefined,
+    }));
+  }, [catalog.machines, activeRegraMotor, activeCalcPlano?.substratoTipo, podeVerCustos, t]);
 
   const finishOptions = useMemo(
     () =>
@@ -1375,44 +1406,10 @@ export function OrcamentoEditorView({
           </div>
         </div>
 
-        {/* Barra Visual Rápida de Tipos de Orçamento */}
-        {tiposOrcamento.length > 0 && (
-          <div className="border-b pb-3">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--crm-text-subtle)" }}>
-                {t("Modelos de Orçamento (1 clique para carregar materiais e acabamentos):")}
-              </span>
-              <span className="text-[11px] font-semibold text-muted-foreground">
-                {tiposOrcamento.length} {t("modelos disponíveis")}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {tiposOrcamento.map((p) => {
-                const isSelected = activeItem.tipoOrcamentoId === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => handleApplyTipoOrcamento(p.id)}
-                    className="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition hover:scale-102"
-                    style={{
-                      backgroundColor: isSelected ? "var(--crm-accent)" : "var(--crm-surface-muted)",
-                      borderColor: isSelected ? "var(--crm-accent)" : "var(--crm-border)",
-                      color: isSelected ? "var(--crm-accent-fg)" : "var(--crm-text)",
-                    }}
-                  >
-                    <span>{p.nome}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
         {/* Comando do Item Ativo */}
-        <div className="grid grid-cols-2 items-start gap-2.5 sm:grid-cols-12">
+        <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-12">
           <div className="col-span-1 sm:col-span-2">
-            <label className="mb-1 block text-[10.5px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
+            <label className="mb-1 block text-xs font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
               {t("Quantidade")}
             </label>
             <NumericInput
@@ -1421,13 +1418,13 @@ export function OrcamentoEditorView({
               onValueChange={(quantidade) =>
                 updateItemAt(safeItemIdx, (it) => ({ ...it, quantidade: Math.max(1, quantidade) }))
               }
-              className="h-10 w-full rounded-lg border px-2.5 text-xs font-extrabold tabular-nums outline-none"
+              className="h-10 w-full rounded-lg border px-3 text-sm font-extrabold tabular-nums outline-none"
               style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border-strong)" }}
             />
           </div>
 
           <div className="col-span-1 sm:col-span-2">
-            <label className="mb-1 block text-[10.5px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
+            <label className="mb-1 block text-xs font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
               {t("Unid.")}
             </label>
             <select
@@ -1435,7 +1432,7 @@ export function OrcamentoEditorView({
               onChange={(e) =>
                 updateItemAt(safeItemIdx, (it) => ({ ...it, unidadeComercial: e.target.value }))
               }
-              className="h-10 w-full rounded-lg border px-2 text-xs font-semibold outline-none"
+              className="h-10 w-full rounded-lg border px-2.5 text-sm font-semibold outline-none"
               style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border-strong)" }}
             >
               <option value="Un">Un</option>
@@ -1447,24 +1444,32 @@ export function OrcamentoEditorView({
           </div>
 
           <div className="col-span-2 sm:col-span-5">
-            <label className="mb-1 block text-[10.5px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
-              {t("Modelo Técnico (Catálogo de Produtos)")}
-            </label>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="block text-xs font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
+                {t("Tipo de Orçamento")}
+              </label>
+              <span
+                className="rounded-md px-2 py-0.5 text-[11px] font-bold"
+                style={{ backgroundColor: "var(--crm-accent-soft)", color: "var(--crm-accent)" }}
+              >
+                {activeRegraMotor.labelMotor}
+              </span>
+            </div>
             <SearchableSelect
               value={activeItem.tipoOrcamentoId ?? ""}
               onChange={handleApplyTipoOrcamento}
-              placeholder={t("Selecionar produto do catálogo...")}
-              searchPlaceholder={t("Buscar produto cadastrado pelo nome...")}
+              placeholder={t("Selecionar tipo de orçamento...")}
+              searchPlaceholder={t("Buscar tipo de orçamento pelo nome...")}
               options={tipoOptions}
             />
           </div>
 
           <div className="col-span-2 sm:col-span-3">
-            <span className="mb-1 hidden text-[10.5px] sm:block">&nbsp;</span>
+            <span className="mb-1 hidden text-xs sm:block">&nbsp;</span>
             <button
               type="button"
               onClick={() => onOpenMultiQtd(safeItemIdx)}
-              className="h-10 w-full rounded-lg border border-transparent px-3 text-xs font-bold transition hover:opacity-90"
+              className="h-10 w-full rounded-lg border border-transparent px-3 text-sm font-bold transition hover:opacity-90"
               style={{ backgroundColor: "var(--crm-accent-soft)", color: "var(--crm-accent)" }}
             >
               {t("Simular Multi-Qtd")}
@@ -1537,7 +1542,7 @@ export function OrcamentoEditorView({
                 onChange={(e) =>
                   updateItemAt(safeItemIdx, (it) => ({ ...it, travaFibra: e.target.checked }))
                 }
-                className="accent-[#6344f5]"
+                className="accent-[var(--crm-accent)]"
               />
               {t("Trava Fibra")}
             </label>
@@ -1594,39 +1599,30 @@ export function OrcamentoEditorView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1.38fr)_minmax(275px,0.62fr)] xl:grid-cols-[minmax(0,1.42fr)_minmax(320px,0.58fr)]">
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.02fr)_minmax(420px,0.98fr)] xl:grid-cols-[minmax(0,1fr)_minmax(480px,1fr)]">
             <div
-              className="space-y-3 rounded-xl border p-3.5"
+              className="space-y-3.5 rounded-xl border p-4"
               style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border)" }}
             >
-              <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-12">
-                {/* Atalhos Rápidos de Formato */}
+              <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-12">
+                {/* Atalhos Rápidos de Formato (contextuais ao Tipo de Orçamento) */}
                 <div className="col-span-2 sm:col-span-12 flex flex-wrap items-center gap-1.5 pb-1">
-                  <span className="text-[11px] font-bold text-muted-foreground mr-1">
+                  <span className="text-xs font-bold mr-1" style={{ color: "var(--crm-text-subtle)" }}>
                     {t("Formatos Rápidos:")}
                   </span>
-                  {[
-                    { label: "80×120 (Banner)", w: 80, h: 120 },
-                    { label: "90×120", w: 90, h: 120 },
-                    { label: "200×100 (Faixa)", w: 200, h: 100 },
-                    { label: "60×40 (Placa)", w: 60, h: 40 },
-                    { label: "9×5 (Cartão)", w: 9, h: 5 },
-                    { label: "A6 (10×15)", w: 10, h: 15 },
-                    { label: "A5 (15×21)", w: 15, h: 21 },
-                    { label: "A4 (21×29.7)", w: 21, h: 29.7 },
-                    { label: "A3 (30×42)", w: 30, h: 42 },
-                  ].map((pr) => {
+                  {activeRegraMotor.formatosRapidos.map((pr) => {
                     const isSelected = activePlano.larguraCm === pr.w && activePlano.alturaCm === pr.h;
                     return (
                       <button
                         key={pr.label}
                         type="button"
                         onClick={() => updateActivePlano({ larguraCm: pr.w, alturaCm: pr.h })}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition hover:scale-105 ${
-                          isSelected
-                            ? "bg-[var(--crm-accent-soft)] border-[var(--crm-accent)] text-[var(--crm-accent)]"
-                            : "bg-[var(--crm-surface)] border-[var(--crm-border)] text-[var(--crm-text)]"
-                        }`}
+                        className="rounded-lg border px-2.5 py-1 text-xs font-bold transition hover:opacity-90"
+                        style={{
+                          backgroundColor: isSelected ? "var(--crm-accent-soft)" : "var(--crm-surface)",
+                          borderColor: isSelected ? "var(--crm-accent)" : "var(--crm-border)",
+                          color: isSelected ? "var(--crm-accent)" : "var(--crm-text)",
+                        }}
                       >
                         {pr.label}
                       </button>
@@ -1634,73 +1630,77 @@ export function OrcamentoEditorView({
                   })}
                 </div>
 
-                <div className="col-span-2 sm:col-span-4">
-                  <label className="mb-0.5 block text-[10px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
+                <div className={activeRegraMotor.exibirPaginas ? "col-span-2 sm:col-span-4" : "col-span-2 sm:col-span-6"}>
+                  <label className="mb-1 block text-xs font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
                     {t("Nome do Plano")}
                   </label>
                   <input
                     type="text"
                     value={activePlano.nome}
                     onChange={(e) => updateActivePlano({ nome: e.target.value })}
-                    className="h-9 w-full rounded-lg border px-2.5 text-xs font-bold outline-none"
+                    className="h-10 w-full rounded-lg border px-3 text-sm font-bold outline-none"
                     style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
                   />
                 </div>
-                <div className="sm:col-span-2">
-                  <label className="mb-0.5 block text-[10px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
-                    {t("Largura (cm)")}
+                <div className={activeRegraMotor.exibirPaginas ? "col-span-2 sm:col-span-4" : "col-span-2 sm:col-span-6"}>
+                  <label className="mb-1 block text-xs font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
+                    {t("Largura × Altura (cm)")}
                   </label>
-                  <NumericInput
-                    min={0.5}
-                    step={0.1}
-                    value={activePlano.larguraCm}
-                    onValueChange={(larguraCm) => updateActivePlano({ larguraCm: Math.max(0.5, larguraCm) })}
-                    className="h-9 w-full rounded-lg border px-2 text-xs font-bold tabular-nums outline-none"
-                    style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="mb-0.5 block text-[10px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
-                    {t("Altura (cm)")}
-                  </label>
-                  <NumericInput
-                    min={0.5}
-                    step={0.1}
-                    value={activePlano.alturaCm}
-                    onValueChange={(alturaCm) => updateActivePlano({ alturaCm: Math.max(0.5, alturaCm) })}
-                    className="h-9 w-full rounded-lg border px-2 text-xs font-bold tabular-nums outline-none"
-                    style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="mb-0.5 block text-[10px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
-                    {t("Págs / Vias")}
-                  </label>
-                  <NumericInput
-                    integer
-                    min={1}
-                    value={activePlano.paginasOuVias}
-                    onValueChange={(paginasOuVias) =>
-                      updateActivePlano({ paginasOuVias: Math.max(1, paginasOuVias) })
-                    }
-                    className="h-9 w-full rounded-lg border px-2 text-xs font-bold tabular-nums outline-none"
-                    style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
-                  />
-                </div>
-                <div className="flex items-end sm:col-span-2">
-                  <label
-                    className="flex h-9 w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-[10.5px] font-semibold"
-                    style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={activePlano.ehPaginado}
-                      onChange={(e) => updateActivePlano({ ehPaginado: e.target.checked })}
-                      className="accent-[#6344f5]"
+                  <div className="flex items-center gap-1.5">
+                    <NumericInput
+                      min={0.5}
+                      step={0.1}
+                      value={activePlano.larguraCm}
+                      onValueChange={(larguraCm) => updateActivePlano({ larguraCm: Math.max(0.5, larguraCm) })}
+                      className="h-10 w-full rounded-lg border px-2.5 text-sm font-bold tabular-nums outline-none"
+                      style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+                      aria-label={t("Largura (cm)")}
                     />
-                    {t("Paginado")}
-                  </label>
+                    <span className="text-sm font-bold" style={{ color: "var(--crm-text-subtle)" }}>×</span>
+                    <NumericInput
+                      min={0.5}
+                      step={0.1}
+                      value={activePlano.alturaCm}
+                      onValueChange={(alturaCm) => updateActivePlano({ alturaCm: Math.max(0.5, alturaCm) })}
+                      className="h-10 w-full rounded-lg border px-2.5 text-sm font-bold tabular-nums outline-none"
+                      style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+                      aria-label={t("Altura (cm)")}
+                    />
+                  </div>
                 </div>
+                {activeRegraMotor.exibirPaginas && (
+                  <>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-xs font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
+                        {t("Págs / Vias")}
+                      </label>
+                      <NumericInput
+                        integer
+                        min={1}
+                        value={activePlano.paginasOuVias}
+                        onValueChange={(paginasOuVias) =>
+                          updateActivePlano({ paginasOuVias: Math.max(1, paginasOuVias) })
+                        }
+                        className="h-10 w-full rounded-lg border px-2.5 text-sm font-bold tabular-nums outline-none"
+                        style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+                      />
+                    </div>
+                    <div className="flex items-end sm:col-span-2">
+                      <label
+                        className="flex h-10 w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold"
+                        style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={activePlano.ehPaginado}
+                          onChange={(e) => updateActivePlano({ ehPaginado: e.target.checked })}
+                          className="accent-[var(--crm-accent)]"
+                        />
+                        {t("Paginado")}
+                      </label>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-12">
@@ -1958,8 +1958,9 @@ export function OrcamentoEditorView({
                   </div>
                 )}
 
+              {activeRegraMotor.exibirMetalon && (
               <div
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[11px]"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
                 style={{
                   backgroundColor: activePlano.metalonConfig?.enabled
                     ? "var(--crm-accent-soft)"
@@ -1989,24 +1990,24 @@ export function OrcamentoEditorView({
                         metalonConfig: { ...prev, enabled: e.target.checked },
                       });
                     }}
-                    className="h-3.5 w-3.5 rounded accent-[var(--crm-accent)]"
+                    className="h-4 w-4 rounded accent-[var(--crm-accent)]"
                   />
                   {t("Estrutura Metálica (Metalon)")}
                 </label>
                 {activePlano.metalonConfig?.enabled && activeCalcPlano && (
-                  <span className="font-mono text-[10.5px] font-bold" style={{ color: "var(--crm-accent)" }}>
+                  <span className="font-mono text-xs font-bold" style={{ color: "var(--crm-accent)" }}>
                     {activeCalcPlano.barrasMetalon} {t("brs 6m")} •{" "}
                     {formatNumberBR(activeCalcPlano.pesoMetalonKg ?? 0, 1, 1)} kg
                     {podeVerCustos ? ` • ${formatBRL(activeCalcPlano.custoMetalon ?? 0)}` : ""}
                   </span>
                 )}
               </div>
+              )}
             </div>
 
             <div className="min-w-0">
               {activeCalcPlano && (
                 <PainelVisualInterativo
-                  compact
                   podeVerCustos={podeVerCustos}
                   input={activeCalcPlano.painelInput}
                   cutMode={activePlano.cutMode}
@@ -2110,9 +2111,16 @@ export function OrcamentoEditorView({
             );
           })()}
 
-          {/* SUB-PAINÉIS TÉCNICOS ESPECÍFICOS (BANNER, LONA COM ILHÓS & CORDA PERIMETRAL, FITA DUPLA FACE, ADESIVOS, LIVROS/EDITORIAL) */}
+          {/* SUB-PAINÉIS TÉCNICOS CONTEXTUAIS (somente para tipos que usam acabamentos especiais) */}
+          {(activeRegraMotor.painelAcabamento !== null ||
+            activePlano.bannerConfig?.enabled ||
+            activePlano.lonaIlhosConfig?.enabled ||
+            activePlano.fitaDuplaFaceConfig?.enabled ||
+            activePlano.adesivoConfig?.enabled ||
+            activePlano.editorialConfig?.enabled) && (
           <div className="mt-4">
             <PainelAcabamentosEspeciais
+              allowedTab={activeRegraMotor.painelAcabamento}
               larguraCm={activePlano.larguraCm}
               alturaCm={activePlano.alturaCm}
               quantidade={activeItem.quantidade}
@@ -2221,6 +2229,7 @@ export function OrcamentoEditorView({
               }
             />
           </div>
+          )}
         </div>
       </section>
 
@@ -2304,7 +2313,7 @@ export function OrcamentoEditorView({
                                 ),
                               }))
                             }
-                            className="mt-0.5 accent-[#6344f5]"
+                            className="mt-0.5 accent-[var(--crm-accent)]"
                           />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -2515,7 +2524,7 @@ export function OrcamentoEditorView({
                       instalacao: { ...it.instalacao, ativo: e.target.checked },
                     }))
                   }
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Incluir Custo de Instalação em Campo neste item")}
               </label>
@@ -2573,7 +2582,7 @@ export function OrcamentoEditorView({
                             },
                           }))
                         }
-                        className="accent-[#6344f5]"
+                        className="accent-[var(--crm-accent)]"
                       />
                       {t("Noturno / Shopping (+35%)")}
                     </label>
@@ -2595,7 +2604,7 @@ export function OrcamentoEditorView({
                       matriz: { ...it.matriz, ativo: e.target.checked },
                     }))
                   }
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Utiliza Faca Especial / Clichê / Matriz CNC")}
               </label>
@@ -3044,12 +3053,15 @@ export function OrcamentoEditorView({
         </div>
       </section>
 
-      {/* RODAPÉ FIXO DE FECHAMENTO FINANCEIRO */}
+      {/* RODAPÉ FIXO DE FECHAMENTO FINANCEIRO (sempre visível durante toda a rolagem) */}
       <footer
-        className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-2 rounded-t-2xl border px-3.5 py-2.5 shadow-lg"
-        style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+        className="sticky bottom-0 z-30 flex flex-wrap items-center justify-between gap-3 rounded-t-2xl border-t-2 border-x px-4 py-3 shadow-xl backdrop-blur-md"
+        style={{
+          backgroundColor: "var(--crm-surface)",
+          borderColor: "var(--crm-accent)",
+        }}
       >
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+        <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
           {podeVerCustos && (
             <>
               <span className="rounded-lg px-2 py-1 font-semibold" style={{ backgroundColor: "var(--crm-surface-muted)" }}>

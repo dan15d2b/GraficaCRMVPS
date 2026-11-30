@@ -283,7 +283,7 @@ export function CheckboxField({
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        className="h-4 w-4 accent-[#6344f5]"
+        className="h-4 w-4 accent-[var(--crm-accent)]"
       />
       <div className="min-w-0">
         <div className="font-semibold leading-tight">{label}</div>

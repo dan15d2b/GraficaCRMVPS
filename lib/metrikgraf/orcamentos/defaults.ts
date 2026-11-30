@@ -6,6 +6,11 @@ import {
 import type { ClienteRecord, ConfigFinanceiraResumo, ProdutoTemplateRecord } from "@/lib/metrikgraf/comercial/defaults";
 import type { SemaforoMargem } from "@/lib/metrikgraf/engine";
 import { calcularOrcamentoCompleto } from "@/lib/metrikgraf/orcamentos/calculator";
+import {
+  filtrarMaquinasCompativeis,
+  filtrarSubstratosCompativeis,
+  resolverMotorOrcamento,
+} from "@/lib/metrikgraf/orcamentos/compatibilidade";
 import type {
   ClienteSnapshot,
   CondicaoPagamentoTipo,
@@ -266,19 +271,42 @@ export function createOrcamentoItemFromProduto(
   ordem = 1
 ): OrcamentoItemDraft {
   const planoTpl = produto?.planos_padrao_json[0];
-  const subMatch = planoTpl?.substrato_codigo
+  const regraMotor = resolverMotorOrcamento({
+    motorExplicito: (produto as unknown as { motor_calculo?: string })?.motor_calculo ?? null,
+    categoria: produto?.categoria ?? null,
+    nomeProduto: produto?.nome ?? null,
+    tituloServico: planoTpl?.nome ?? null,
+  });
+
+  const substratosCompativeis = filtrarSubstratosCompativeis(catalog.substrates, regraMotor);
+  const subMatchDireto = planoTpl?.substrato_codigo
     ? catalog.substrates.find(
         (s) => s.preset_origem_codigo === planoTpl.substrato_codigo || s.id === planoTpl.substrato_codigo
       )
     : undefined;
+  const subMatch =
+    subMatchDireto && regraMotor.formatosSubstrato.includes(subMatchDireto.formato_tipo as "folha" | "bobina" | "chapa" | "barra")
+      ? subMatchDireto
+      : substratosCompativeis[0] ?? subMatchDireto;
+
   const subGroups = buildSubstrateProfileGroups(catalog.substrates);
   const subCodeResolved = subMatch ? subMatch.preset_origem_codigo || subMatch.id : (planoTpl?.substrato_codigo ?? null);
   const profileMatch = findProfileForSubstrateCode(subGroups, subCodeResolved);
-  const maqMatch = planoTpl?.maquina_codigo
+
+  const maquinasCompativeis = filtrarMaquinasCompativeis(
+    catalog.machines,
+    regraMotor,
+    subMatch?.formato_tipo ?? null,
+  );
+  const maqMatchDireto = planoTpl?.maquina_codigo
     ? catalog.machines.find(
         (m) => m.preset_origem_codigo === planoTpl.maquina_codigo || m.id === planoTpl.maquina_codigo
       )
     : undefined;
+  const maqMatch =
+    maqMatchDireto && maquinasCompativeis.some((m) => m.id === maqMatchDireto.id)
+      ? maqMatchDireto
+      : maquinasCompativeis[0] ?? maqMatchDireto;
 
   const isChapa = subMatch?.formato_tipo === "chapa";
   const isAcm =

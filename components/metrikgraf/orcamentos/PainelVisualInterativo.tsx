@@ -423,25 +423,106 @@ export function PainelVisualInterativo({
               });
             }
 
-            return bob.faixas.map((f, i) => {
-              const fw = Math.max(24, round1(f.larguraNaBocaCm * pxPerCm) - 2);
-              const x = curX;
-              curX += fw + 4;
+            return (() => {
+              const qtyTotal = Math.max(1, input.tiragem * Math.max(1, input.paginasOuVias));
+              const colsReais = Math.max(1, Math.min(qtyTotal, bob.colunasPorBoca));
+              const rowsReais = Math.max(1, Math.ceil(qtyTotal / Math.max(1, bob.colunasPorBoca)));
+              const maxColsVis = Math.min(colsReais, 12);
+              const maxRowsVis = Math.min(rowsReais, 6);
+
+              const pecaLargCm = bob.rotacionada90 ? tel.grossHCm : tel.grossWCm;
+              const pecaAltCm = bob.rotacionada90 ? tel.grossWCm : tel.grossHCm;
+              const larguraOcupadaCm = Math.min(bob.bocaUtilCm, colsReais * pecaLargCm);
+              const larguraOcupadaPx = Math.max(24, round1((larguraOcupadaCm / Math.max(1, bob.bocaUtilCm)) * innerW));
+
+              const gapX = maxColsVis > 8 ? 1.5 : 3;
+              const gapY = maxRowsVis > 4 ? 1.5 : 3;
+              const cellW = Math.max(6, round1((larguraOcupadaPx - gapX * (maxColsVis - 1)) / maxColsVis));
+              const innerH = sh - 18;
+              const propH = round1((pecaAltCm / Math.max(1, pecaLargCm)) * cellW);
+              const maxCellH = Math.max(8, round1((innerH - gapY * (maxRowsVis - 1)) / maxRowsVis));
+              const cellH = Math.max(10, Math.min(maxCellH, Math.max(14, propH)));
+
+              const cells: React.ReactNode[] = [];
+              let seq = 1;
+              for (let r = 0; r < maxRowsVis; r++) {
+                for (let c = 0; c < maxColsVis; c++) {
+                  if (seq > qtyTotal) break;
+                  const x = round1(innerX + c * (cellW + gapX));
+                  const y = round1(sy + 9 + r * (cellH + gapY));
+                  cells.push(
+                    <g key={`${r}-${c}`}>
+                      <rect
+                        x={x}
+                        y={y}
+                        width={cellW}
+                        height={cellH}
+                        rx="2"
+                        fill={pieceFill}
+                        stroke={pieceStroke}
+                        strokeWidth={maxColsVis > 8 ? "1" : "1.5"}
+                      />
+                      {layers.sangria && cellW > 18 && cellH > 18 && (
+                        <rect
+                          x={x + 3}
+                          y={y + 3}
+                          width={cellW - 6}
+                          height={cellH - 6}
+                          fill="none"
+                          stroke={bleedStroke}
+                          strokeWidth="0.9"
+                          strokeDasharray="3,2"
+                        />
+                      )}
+                      {cellW >= 24 && cellH >= 16 && (
+                        <text
+                          x={x + cellW / 2}
+                          y={y + cellH / 2 + (cellW >= 48 && cellH >= 30 ? -3 : 3)}
+                          textAnchor="middle"
+                          fontSize={cellW >= 44 ? "9.5" : "7.5"}
+                          fontWeight="800"
+                          fill={pieceText}
+                        >
+                          #{seq}
+                        </text>
+                      )}
+                      {cellW >= 48 && cellH >= 30 && (
+                        <text
+                          x={x + cellW / 2}
+                          y={y + cellH / 2 + 9}
+                          textAnchor="middle"
+                          fontSize="7.5"
+                          fontWeight="600"
+                          fill={rulerText}
+                        >
+                          {pecaLargCm}×{pecaAltCm}cm
+                        </text>
+                      )}
+                    </g>,
+                  );
+                  seq++;
+                }
+              }
+
+              const truncated = colsReais > maxColsVis || rowsReais > maxRowsVis;
               return (
-                <g key={i}>
-                  <rect x={x} y={sy + 10} width={fw} height={sh - 20} rx="2" fill={pieceFill} stroke={pieceStroke} strokeWidth="1.6" />
-                  {layers.sangria && (
-                    <rect x={x + 6} y={sy + 16} width={Math.max(12, fw - 12)} height={sh - 32} fill="none" stroke={bleedStroke} strokeWidth="1" strokeDasharray="3,2" />
+                <>
+                  {cells}
+                  {truncated && (
+                    <text
+                      x={innerX + larguraOcupadaPx / 2}
+                      y={sy + sh - 5}
+                      textAnchor="middle"
+                      fontSize="8"
+                      fontWeight="700"
+                      fill={pieceText}
+                    >
+                      {t("Grade real")}: {colsReais} col. × {rowsReais} lin. ({qtyTotal} un.)
+                    </text>
                   )}
-                  <text x={x + fw / 2} y={sy + sh / 2 - 4} textAnchor="middle" fontSize="10.5" fontWeight="800" fill={pieceText}>
-                    {t("Peça")} #{f.indice}
-                  </text>
-                  <text x={x + fw / 2} y={sy + sh / 2 + 10} textAnchor="middle" fontSize="8.5" fontWeight="600" fill={rulerText}>
-                    {f.larguraNaBocaCm}cm ({f.rotacionada90 ? "90°" : "0°"})
-                  </text>
-                </g>
+                </>
               );
-            });
+            })();
           })()}
 
           {layers.refugo && bob.retalhoLateralCm > 4 && (
@@ -719,29 +800,35 @@ export function PainelVisualInterativo({
       drawH = Math.max(18, round1((sh - 6) / drawRows - 3));
     }
 
-    const gap = 3;
+    const gap = drawCols > 10 || drawRows > 8 ? 1.2 : 2.5;
     const totalToDraw = overrideCount > 0 ? overrideCount : drawCols * drawRows;
+    const availW = Math.max(20, sw - pincaPx - 6);
+    const availH = Math.max(20, sh - 6);
+    const stepX = Math.min(drawW, availW / Math.max(1, drawCols));
+    const stepY = Math.min(drawH, availH / Math.max(1, drawRows));
     const pieces: React.ReactNode[] = [];
     let idx = 1;
-    const bleedInset = Math.max(2, round1((input.bleedMm / 10) * scale));
+    const bleedInset = Math.max(1.5, round1((input.bleedMm / 10) * scale));
 
     for (let r = 0; r < drawRows; r++) {
       for (let c = 0; c < drawCols; c++) {
         if (idx > totalToDraw) break;
-        const px = round1(usableX + 3 + c * (drawW + gap));
-        const py = round1(sy + 3 + r * (drawH + gap));
-        const pw = Math.max(12, round1(drawW - gap));
-        const ph = Math.max(12, round1(drawH - gap));
+        const px = round1(usableX + 3 + c * stepX);
+        const py = round1(sy + 3 + r * stepY);
+        const pw = Math.max(3, round1(stepX - gap));
+        const ph = Math.max(3, round1(stepY - gap));
 
         pieces.push(
           <g key={idx}>
-            <rect x={px} y={py} width={pw} height={ph} rx="2" fill={pieceFill} stroke={pieceStroke} strokeWidth="1.6" />
-            {layers.sangria && pw > bleedInset * 2 + 4 && ph > bleedInset * 2 + 4 && (
-              <rect x={px + bleedInset} y={py + bleedInset} width={pw - bleedInset * 2} height={ph - bleedInset * 2} fill="none" stroke={bleedStroke} strokeWidth="1" strokeDasharray="3,2" />
+            <rect x={px} y={py} width={pw} height={ph} rx="1.5" fill={pieceFill} stroke={pieceStroke} strokeWidth={pw < 16 ? "0.9" : "1.5"} />
+            {layers.sangria && pw > bleedInset * 2 + 6 && ph > bleedInset * 2 + 6 && (
+              <rect x={px + bleedInset} y={py + bleedInset} width={pw - bleedInset * 2} height={ph - bleedInset * 2} fill="none" stroke={bleedStroke} strokeWidth="0.9" strokeDasharray="3,2" />
             )}
-            <text x={px + pw / 2} y={py + ph / 2 - 2} textAnchor="middle" fontSize="10.5" fontWeight="800" fill={pieceText}>
-              #{idx}
-            </text>
+            {pw >= 20 && ph >= 14 && (
+              <text x={px + pw / 2} y={py + ph / 2 + (pw > 48 && ph > 36 ? -2 : 3)} textAnchor="middle" fontSize={pw > 36 ? "10" : "7.5"} fontWeight="800" fill={pieceText}>
+                #{idx}
+              </text>
+            )}
             {pw > 48 && ph > 36 && (
               <text x={px + pw / 2} y={py + ph / 2 + 10} textAnchor="middle" fontSize="8.5" fontWeight="600" fill={rulerText}>
                 {tel.pieceDrawWCm}×{tel.pieceDrawHCm}cm
@@ -753,9 +840,9 @@ export function PainelVisualInterativo({
       }
     }
 
-    const occupiedRight = usableX + 3 + drawCols * (drawW + gap);
+    const occupiedRight = usableX + 3 + drawCols * stepX;
     const rightFreeW = Math.max(0, round1(sx + sw - occupiedRight - 3));
-    const occupiedBottom = sy + 3 + drawRows * (drawH + gap);
+    const occupiedBottom = sy + 3 + drawRows * stepY;
     const bottomFreeH = Math.max(0, round1(sy + sh - occupiedBottom - 3));
 
     return (

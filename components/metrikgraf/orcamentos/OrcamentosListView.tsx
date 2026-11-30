@@ -281,14 +281,14 @@ export function OrcamentosListView({
               value={searchQ}
               onChange={(e) => setSearchQ(e.target.value)}
               placeholder={t("Buscar por número, cliente, solicitante ou serviço...")}
-              className="w-full bg-transparent text-xs outline-none"
+              className="w-full bg-transparent text-sm outline-none"
               style={{ color: "var(--crm-text)" }}
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <PillNav
-              size="xs"
+              size="sm"
               ariaLabel={t("Filtrar orçamentos por status")}
               value={statusFilter}
               onChange={setStatusFilter}
@@ -302,14 +302,14 @@ export function OrcamentosListView({
             />
 
             <label
-              className="ml-2 flex cursor-pointer items-center gap-1.5 text-[11px]"
+              className="ml-2 flex cursor-pointer items-center gap-1.5 text-xs font-medium"
               style={{ color: "var(--crm-text-muted)" }}
             >
               <input
                 type="checkbox"
                 checked={showInactive}
                 onChange={(e) => onToggleInactive(e.target.checked)}
-                className="accent-[#6344f5]"
+                className="accent-[var(--crm-accent)]"
               />
               {t("Inativos")}
             </label>
@@ -317,26 +317,26 @@ export function OrcamentosListView({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-sm">
             <thead>
               <tr
-                className="border-b text-[10px] font-bold uppercase tracking-wider"
+                className="border-b text-xs font-bold uppercase tracking-wider"
                 style={{
                   backgroundColor: "var(--crm-surface-muted)",
                   borderColor: "var(--crm-border)",
                   color: "var(--crm-text-subtle)",
                 }}
               >
-                <th className="px-3 py-2.5">{t("N° / Rev.")}</th>
-                <th className="px-3 py-2.5">{t("Cliente & Solicitante")}</th>
-                <th className="px-3 py-2.5">{t("Serviços")}</th>
-                {podeVerCustos && <th className="px-2.5 py-2.5 text-right">{t("Custo")}</th>}
-                <th className="px-2.5 py-2.5 text-right">{t("Total")}</th>
-                <th className="px-2.5 py-2.5 text-right">
+                <th className="px-3.5 py-3">{t("N° / Rev.")}</th>
+                <th className="px-3.5 py-3">{t("Cliente & Solicitante")}</th>
+                <th className="px-3.5 py-3">{t("Serviços")}</th>
+                {podeVerCustos && <th className="px-3 py-3 text-right">{t("Custo")}</th>}
+                <th className="px-3 py-3 text-right">{t("Total")}</th>
+                <th className="px-3 py-3 text-right">
                   {podeVerCustos ? t("Margem") : t("Semáforo")}
                 </th>
-                <th className="px-2.5 py-2.5">{t("Status")}</th>
-                <th className="px-3 py-2.5 text-right">{t("Ações")}</th>
+                <th className="px-3 py-3">{t("Status")}</th>
+                <th className="px-3.5 py-3 text-right">{t("Ações")}</th>
               </tr>
             </thead>
             <tbody>
@@ -344,7 +344,7 @@ export function OrcamentosListView({
                 <tr>
                   <td
                     colSpan={podeVerCustos ? 8 : 7}
-                    className="px-4 py-12 text-center text-xs"
+                    className="px-4 py-12 text-center text-sm"
                     style={{ color: "var(--crm-text-subtle)" }}
                   >
                     {t("Nenhum orçamento encontrado neste filtro. Clique em + Novo Orçamento para criar uma cotação.")}
@@ -375,7 +375,9 @@ export function OrcamentosListView({
                   return (
                     <tr
                       key={o.id}
-                      className="border-b transition last:border-b-0 hover:bg-[var(--crm-surface-muted)]/60"
+                      onDoubleClick={() => onOpenEditor(o)}
+                      title={t("Duplo clique para abrir o orçamento")}
+                      className="cursor-pointer border-b transition last:border-b-0 hover:bg-[var(--crm-surface-muted)]/60"
                       style={{
                         borderColor: "var(--crm-border)",
                         opacity: o.ativo ? 1 : 0.55,

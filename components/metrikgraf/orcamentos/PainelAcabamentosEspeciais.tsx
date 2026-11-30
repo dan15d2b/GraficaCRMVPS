@@ -41,6 +41,8 @@ interface PainelAcabamentosEspeciaisProps {
   onChangeEditorialConfig: (patch: Partial<EditorialConfig>) => void;
   onApplyQuickDimensions: (w: number, h: number) => void;
   podeVerCustos?: boolean;
+  /** Quando definido, mostra somente o painel contextual deste tipo de orçamento (sem poluir com 5 abas soltas). */
+  allowedTab?: TabAcabamento | null;
 }
 
 type TabAcabamento = "banner" | "lona" | "fita" | "adesivo" | "editorial";
@@ -61,17 +63,23 @@ export function PainelAcabamentosEspeciais({
   onChangeEditorialConfig,
   onApplyQuickDimensions,
   podeVerCustos = true,
+  allowedTab,
 }: PainelAcabamentosEspeciaisProps) {
   const t = useT();
+  const [showAllTabs, setShowAllTabs] = useState(false);
 
   // Determinar aba ativa inicial conforme configurações habilitadas
-  const [activeTab, setActiveTab] = useState<TabAcabamento>(() => {
+  const [manualTab, setManualTab] = useState<TabAcabamento>(() => {
+    if (allowedTab) return allowedTab;
     if (editorialConfig?.enabled) return "editorial";
     if (adesivoConfig?.enabled) return "adesivo";
     if (fitaDuplaFaceConfig?.enabled) return "fita";
     if (lonaIlhosConfig?.enabled) return "lona";
     return "banner";
   });
+
+  const activeTab: TabAcabamento = !showAllTabs && allowedTab ? allowedTab : manualTab;
+  const setActiveTab = (tab: TabAcabamento) => setManualTab(tab);
 
   const qty = Math.max(1, quantidade);
 
@@ -235,15 +243,33 @@ export function PainelAcabamentosEspeciais({
           </div>
           <div>
             <h4 className="text-sm font-bold" style={{ color: "var(--crm-text)" }}>
-              {t("Configurador Técnico Específico de Acabamentos")}
+              {activeTab === "banner"
+                ? t("Acabamento de Banner (Bolsas, Bastão e Cordão)")
+                : activeTab === "lona"
+                  ? t("Acabamento de Lona com Ilhós e Cordão Perimetral")
+                  : activeTab === "fita"
+                    ? t("Fixação com Fita Dupla Face")
+                    : activeTab === "adesivo"
+                      ? t("Acabamentos de Adesivo / Vinil")
+                      : t("Configuração Editorial (Lombada, Orelhas e Capa)")}
             </h4>
             <p className="text-xs" style={{ color: "var(--crm-text-muted)" }}>
-              {t("Regras dinâmicas para Banners, Lonas c/ Ilhós, Fita Dupla Face, Adesivos e Editorial (Livros/Revistas).")}
+              {t("Parâmetros específicos aplicados diretamente no cálculo deste item.")}
             </p>
           </div>
         </div>
 
-        {/* Abas dos Acabamentos Especiais */}
+        {/* Abas dos Acabamentos Especiais (somente se não filtrado pelo tipo ou se o usuário expandir) */}
+        {allowedTab && !showAllTabs ? (
+          <button
+            type="button"
+            onClick={() => setShowAllTabs(true)}
+            className="rounded-lg border px-2.5 py-1 text-xs font-semibold transition hover:opacity-80"
+            style={{ borderColor: "var(--crm-border)", color: "var(--crm-text-muted)" }}
+          >
+            {t("+ Outros acabamentos")}
+          </button>
+        ) : (
         <div className="flex flex-wrap items-center gap-1 rounded-xl border p-1" style={{ borderColor: "var(--crm-border)", backgroundColor: "var(--crm-surface-muted)" }}>
           <button
             type="button"
@@ -335,6 +361,7 @@ export function PainelAcabamentosEspeciais({
             {t("Livro / Revista")}
           </button>
         </div>
+        )}
       </div>
 
       {/* ── CONTEÚDO DA ABA 1: BANNER ── */}
@@ -357,7 +384,7 @@ export function PainelAcabamentosEspeciais({
                     type="button"
                     onClick={() => onChangeBannerConfig({ tipoBolsa: op.id as any })}
                     className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                      bCfg.tipoBolsa === op.id ? "font-bold ring-2 ring-[#6344f5]" : "hover:opacity-80"
+                      bCfg.tipoBolsa === op.id ? "font-bold ring-2 ring-[var(--crm-accent)]" : "hover:opacity-80"
                     }`}
                     style={{
                       borderColor: bCfg.tipoBolsa === op.id ? "var(--crm-accent)" : "var(--crm-border)",
@@ -413,7 +440,7 @@ export function PainelAcabamentosEspeciais({
                   type="checkbox"
                   checked={bCfg.incluirCordao}
                   onChange={(e) => onChangeBannerConfig({ incluirCordao: e.target.checked })}
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Cordão de nylon")} ({cordaoMetrosPorPeca.toFixed(2)}m/un)
               </label>
@@ -423,7 +450,7 @@ export function PainelAcabamentosEspeciais({
                   type="checkbox"
                   checked={bCfg.incluirPonteiras}
                   onChange={(e) => onChangeBannerConfig({ incluirPonteiras: e.target.checked })}
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("4 Ponteiras plásticas (2 pares)")}
               </label>
@@ -484,7 +511,7 @@ export function PainelAcabamentosEspeciais({
                     type="button"
                     onClick={() => onChangeLonaConfig({ modoIlhos: op.id as any })}
                     className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                      lCfg.modoIlhos === op.id ? "font-bold ring-2 ring-[#6344f5]" : "hover:opacity-80"
+                      lCfg.modoIlhos === op.id ? "font-bold ring-2 ring-[var(--crm-accent)]" : "hover:opacity-80"
                     }`}
                     style={{
                       borderColor: lCfg.modoIlhos === op.id ? "var(--crm-accent)" : "var(--crm-border)",
@@ -526,7 +553,7 @@ export function PainelAcabamentosEspeciais({
                   type="checkbox"
                   checked={lCfg.incluirCordaoReforco}
                   onChange={(e) => onChangeLonaConfig({ incluirCordaoReforco: e.target.checked })}
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Cordão de reforço embutido na bainha em TODO o perímetro")} ({perimetroTotalCm / 100} m)
               </label>
@@ -536,7 +563,7 @@ export function PainelAcabamentosEspeciais({
                   type="checkbox"
                   checked={lCfg.incluirAbracadeiras}
                   onChange={(e) => onChangeLonaConfig({ incluirAbracadeiras: e.target.checked })}
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Incluir abraçadeiras plásticas (enforca-gato)")} ({ilhosPorPeca * qty} un.)
               </label>
@@ -604,7 +631,7 @@ export function PainelAcabamentosEspeciais({
                     type="button"
                     onClick={() => onChangeFitaConfig({ modo: op.id as any })}
                     className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                      fCfg.modo === op.id ? "font-bold ring-2 ring-[#6344f5]" : "hover:opacity-80"
+                      fCfg.modo === op.id ? "font-bold ring-2 ring-[var(--crm-accent)]" : "hover:opacity-80"
                     }`}
                     style={{
                       borderColor: fCfg.modo === op.id ? "var(--crm-accent)" : "var(--crm-border)",
@@ -707,7 +734,7 @@ export function PainelAcabamentosEspeciais({
                     type="button"
                     onClick={() => onChangeAdesivoConfig({ tipoCorte: op.id as any })}
                     className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                      aCfg.tipoCorte === op.id ? "font-bold ring-2 ring-[#6344f5]" : "hover:opacity-80"
+                      aCfg.tipoCorte === op.id ? "font-bold ring-2 ring-[var(--crm-accent)]" : "hover:opacity-80"
                     }`}
                     style={{
                       borderColor: aCfg.tipoCorte === op.id ? "var(--crm-accent)" : "var(--crm-border)",
@@ -755,7 +782,7 @@ export function PainelAcabamentosEspeciais({
                   type="checkbox"
                   checked={aCfg.depilacaoManual}
                   onChange={(e) => onChangeAdesivoConfig({ depilacaoManual: e.target.checked })}
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Depilação manual de vinil (descarte de sobras)")}
               </label>
@@ -765,7 +792,7 @@ export function PainelAcabamentosEspeciais({
                   type="checkbox"
                   checked={aCfg.mascaraTransferencia}
                   onChange={(e) => onChangeAdesivoConfig({ mascaraTransferencia: e.target.checked })}
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Máscara de transferência de vinil")}
               </label>
@@ -775,7 +802,7 @@ export function PainelAcabamentosEspeciais({
                   type="checkbox"
                   checked={aCfg.instalacaoLocal}
                   onChange={(e) => onChangeAdesivoConfig({ instalacaoLocal: e.target.checked })}
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Instalação / Aplicação no local")}
               </label>
@@ -852,7 +879,7 @@ export function PainelAcabamentosEspeciais({
                     type="button"
                     onClick={() => onChangeEditorialConfig({ tipoPublicacao: op.id as any })}
                     className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                      eCfg.tipoPublicacao === op.id ? "font-bold ring-2 ring-[#6344f5]" : "hover:opacity-80"
+                      eCfg.tipoPublicacao === op.id ? "font-bold ring-2 ring-[var(--crm-accent)]" : "hover:opacity-80"
                     }`}
                     style={{
                       borderColor: eCfg.tipoPublicacao === op.id ? "var(--crm-accent)" : "var(--crm-border)",
@@ -914,7 +941,7 @@ export function PainelAcabamentosEspeciais({
                   type="checkbox"
                   checked={eCfg.vernizUvLocalizado}
                   onChange={(e) => onChangeEditorialConfig({ vernizUvLocalizado: e.target.checked })}
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Verniz UV Localizado na Capa")}
               </label>
@@ -924,7 +951,7 @@ export function PainelAcabamentosEspeciais({
                   type="checkbox"
                   checked={eCfg.refileTrilateral}
                   onChange={(e) => onChangeEditorialConfig({ refileTrilateral: e.target.checked })}
-                  className="accent-[#6344f5]"
+                  className="accent-[var(--crm-accent)]"
                 />
                 {t("Refile Trilateral na Guilhotina")}
               </label>

@@ -20,6 +20,7 @@ import { NumericInput } from "@/components/metrikgraf/ui/NumericInput";
 import { SearchableSelect } from "@/components/metrikgraf/ui/SearchableSelect";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
+import { MOTORES_ORCAMENTO_OPTIONS, type MotorOrcamentoId } from "@/lib/metrikgraf/orcamentos/compatibilidade";
 import { formatBRL } from "@/lib/metrikgraf/format";
 import type { MachineRecord, SubstrateRecord, FinishRecord } from "./types";
 
@@ -398,13 +399,37 @@ export function TabTiposOrcamento({
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">{t("Motor de Cálculo (Compatibilidade)")}</label>
+                  <select
+                    value={(editingItem.config_tecnica_grafica as Record<string, unknown> | undefined)?.motor_calculo as string ?? "impressos"}
+                    onChange={(e) =>
+                      setEditingItem({
+                        ...editingItem,
+                        config_tecnica_grafica: {
+                          ...editingItem.config_tecnica_grafica,
+                          motor_calculo: e.target.value as MotorOrcamentoId,
+                        } as TipoOrcamentoItem["config_tecnica_grafica"],
+                      })
+                    }
+                    className="h-10 w-full rounded-xl border px-3 text-sm font-bold outline-none"
+                    style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-accent)" }}
+                  >
+                    {MOTORES_ORCAMENTO_OPTIONS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.grupo} — {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div>
                   <label className="mb-1 block text-xs font-semibold">{t("Categoria")}</label>
                   <select
                     value={editingItem.categoria}
                     onChange={(e) => setEditingItem({ ...editingItem, categoria: e.target.value })}
-                    className="h-10 w-full rounded-xl border px-3 text-xs font-bold outline-none"
+                    className="h-10 w-full rounded-xl border px-3 text-sm font-bold outline-none"
                     style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border)" }}
                   >
                     {CATEGORIAS_PRODUTO.filter((c) => c.id !== "todas").map((c) => (
@@ -414,7 +439,9 @@ export function TabTiposOrcamento({
                     ))}
                   </select>
                 </div>
+              </div>
 
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold">{t("Largura Padrão (cm)")}</label>
                   <NumericInput
@@ -504,7 +531,7 @@ export function TabTiposOrcamento({
                     type="checkbox"
                     checked={editingItem.ativo}
                     onChange={(e) => setEditingItem({ ...editingItem, ativo: e.target.checked })}
-                    className="accent-[#6344f5]"
+                    className="accent-[var(--crm-accent)]"
                   />
                   {t("Modelo Ativo no Catálogo de Orçamentos")}
                 </label>

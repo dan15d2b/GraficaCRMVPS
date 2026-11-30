@@ -466,8 +466,47 @@ export function FichaSubstrato({
           {t("+ gramatura/espessura, o motor testa automaticamente todos os tamanhos cadastrados aqui para escolher o melhor nesting.")}
         </p>
 
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {substrate.formato_tipo === "bobina" && (
+            <CheckboxField
+              label={t("Permite soldar / emendar faixas (digital)")}
+              checked={getBool(regras, "permite_soldar_digital", true)}
+              onChange={(v) => setRegra("permite_soldar_digital", v)}
+            />
+          )}
+          {substrate.formato_tipo === "chapa" && (
+            <>
+              <CheckboxField
+                label={t("Imprimir espessura na proposta")}
+                checked={getBool(regras, "imprimir_espessura", true)}
+                onChange={(v) => setRegra("imprimir_espessura", v)}
+              />
+              <CheckboxField
+                label={t("Calcula fração (m² proporcional)")}
+                checked={getBool(regras, "calcula_fracao_digital", true)}
+                onChange={(v) => setRegra("calcula_fracao_digital", v)}
+              />
+              <PercentField
+                label={t("Aproveitar apara maior que")}
+                step={1}
+                value={getNum(regras, "aproveitar_apara_pct", 20)}
+                onValueChange={(v) => setRegra("aproveitar_apara_pct", v)}
+              />
+            </>
+          )}
+          {substrate.formato_tipo === "folha" && (
+            <NumericField
+              label={t("Constante de Lombada (livros/revistas)")}
+              value={getNum(regras, "constante_lombada", 42600)}
+              min={0}
+              step={100}
+              onValueChange={(v) => setRegra("constante_lombada", v)}
+            />
+          )}
+        </div>
+
         <div
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm"
           style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border)" }}
         >
           <div>
@@ -479,6 +518,12 @@ export function FichaSubstrato({
                 larguraMm: substrate.largura_mm,
                 alturaMm: substrate.altura_mm,
               })}
+              {substrate.formato_tipo === "folha" && substrate.gramatura_g > 0 && substrate.largura_mm > 0 && substrate.altura_mm > 0
+                ? ` • ${t("Resma")}: ${formatNumberBR(((substrate.largura_mm / 1000) * (substrate.altura_mm / 1000) * substrate.gramatura_g * 500) / 1000, 1, 1)} kg`
+                : ""}
+              {substrate.formato_tipo === "bobina" && substrate.largura_mm > 0
+                ? ` • ${t("Metro linear")}: ${formatBRL(substrate.custo_unitario * (substrate.largura_mm / 1000))}/m`
+                : ""}
             </span>
           </div>
           <span className="font-mono font-bold" style={{ color: "var(--crm-accent)" }}>
@@ -488,63 +533,93 @@ export function FichaSubstrato({
 
         {extraVariations.length > 0 && (
           <div className="space-y-2">
-            {extraVariations.map((v) => (
+            {extraVariations.map((v) => {
+              const areaVarM2 = (v.larguraMm / 1000) * (v.alturaMm / 1000);
+              const resmaKg =
+                substrate.formato_tipo === "folha" && v.gramaturaG > 0 && areaVarM2 > 0
+                  ? (areaVarM2 * v.gramaturaG * 500) / 1000
+                  : 0;
+              const metroLinearPreco =
+                substrate.formato_tipo === "bobina" && v.larguraMm > 0
+                  ? v.custoUnitario * (v.larguraMm / 1000)
+                  : 0;
+              const precoChapaTotal =
+                substrate.formato_tipo === "chapa" && areaVarM2 > 0
+                  ? v.custoUnitario * areaVarM2
+                  : 0;
+
+              return (
               <div
                 key={v.id}
-                className="grid grid-cols-2 items-end gap-2 rounded-xl border p-2.5 text-xs sm:grid-cols-12"
-                style={{ backgroundColor: "var(--crm-surface-muted)", borderColor: "var(--crm-border)" }}
+                className="grid grid-cols-2 items-end gap-2 rounded-xl border p-3 text-xs sm:grid-cols-12"
+                style={{
+                  backgroundColor: "var(--crm-surface-muted)",
+                  borderColor: "var(--crm-border)",
+                  opacity: v.ativo ? 1 : 0.55,
+                }}
               >
                 <div className="col-span-2 sm:col-span-3">
-                  <label className="mb-0.5 block text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
-                    {t("Gramatura / Espessura")}
+                  <label className="mb-0.5 block text-[11px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
+                    {substrate.formato_tipo === "chapa" ? t("Espessura / Cor") : t("Gramatura / Variação")}
                   </label>
                   <input
                     type="text"
                     value={v.especificacao}
                     onChange={(e) => handleUpdateVariation(v.id, { especificacao: e.target.value })}
-                    placeholder="Ex.: 90g, 115g"
-                    className="h-8 w-full rounded-lg border px-2 text-xs font-bold outline-hidden"
+                    placeholder={substrate.formato_tipo === "chapa" ? "Ex.: 3mm, 5mm, 10mm" : "Ex.: 90g, 150g, 300g"}
+                    className="h-9 w-full rounded-lg border px-2.5 text-sm font-bold outline-hidden"
                     style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="mb-0.5 block text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
+                  <label className="mb-0.5 block text-[11px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
                     {t("Largura (mm)")}
                   </label>
                   <NumericInput
                     min={10}
                     value={v.larguraMm}
                     onValueChange={(larguraMm) => handleUpdateVariation(v.id, { larguraMm })}
-                    className="h-8 w-full rounded-lg border px-2 text-xs font-bold outline-hidden"
+                    className="h-9 w-full rounded-lg border px-2 text-sm font-bold outline-hidden"
                     style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="mb-0.5 block text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
+                  <label className="mb-0.5 block text-[11px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
                     {substrate.formato_tipo === "bobina" ? t("Rolo (mm)") : t("Altura (mm)")}
                   </label>
                   <NumericInput
                     min={0}
                     value={v.alturaMm}
                     onValueChange={(alturaMm) => handleUpdateVariation(v.id, { alturaMm })}
-                    className="h-8 w-full rounded-lg border px-2 text-xs font-bold outline-hidden"
+                    className="h-9 w-full rounded-lg border px-2 text-sm font-bold outline-hidden"
                     style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="mb-0.5 block text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
-                    {t("Gramatura g/m²")}
+                  <label className="mb-0.5 block text-[11px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
+                    {substrate.formato_tipo === "chapa" ? t("Espessura (mm)") : t("Gramatura g/m²")}
                   </label>
-                  <NumericInput
-                    min={0}
-                    value={v.gramaturaG}
-                    onValueChange={(gramaturaG) => handleUpdateVariation(v.id, { gramaturaG })}
-                    className="h-8 w-full rounded-lg border px-2 text-xs font-bold outline-hidden"
-                    style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
-                  />
+                  {substrate.formato_tipo === "chapa" ? (
+                    <NumericInput
+                      min={0}
+                      step={0.5}
+                      value={v.espessuraMm}
+                      onValueChange={(espessuraMm) => handleUpdateVariation(v.id, { espessuraMm })}
+                      className="h-9 w-full rounded-lg border px-2 text-sm font-bold outline-hidden"
+                      style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+                    />
+                  ) : (
+                    <NumericInput
+                      min={0}
+                      value={v.gramaturaG}
+                      onValueChange={(gramaturaG) => handleUpdateVariation(v.id, { gramaturaG })}
+                      className="h-9 w-full rounded-lg border px-2 text-sm font-bold outline-hidden"
+                      style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
+                    />
+                  )}
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="mb-0.5 block text-[10px]" style={{ color: "var(--crm-text-subtle)" }}>
+                  <label className="mb-0.5 block text-[11px] font-semibold" style={{ color: "var(--crm-text-subtle)" }}>
                     {t("Preço (R$)")}
                   </label>
                   <NumericInput
@@ -552,11 +627,23 @@ export function FichaSubstrato({
                     min={0}
                     value={v.custoUnitario}
                     onValueChange={(custoUnitario) => handleUpdateVariation(v.id, { custoUnitario })}
-                    className="h-8 w-full rounded-lg border px-2 text-xs font-bold outline-hidden"
+                    className="h-9 w-full rounded-lg border px-2 text-sm font-bold outline-hidden"
                     style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border-strong)" }}
                   />
                 </div>
-                <div className="flex justify-end sm:col-span-1">
+                <div className="flex items-center justify-end gap-1 sm:col-span-1">
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateVariation(v.id, { ativo: !v.ativo })}
+                    className="h-9 rounded-lg border px-1.5 text-[10.5px] font-bold"
+                    style={{
+                      borderColor: v.ativo ? "var(--crm-accent)" : "var(--crm-border)",
+                      color: v.ativo ? "var(--crm-accent)" : "var(--crm-text-subtle)",
+                    }}
+                    title={v.ativo ? t("Clique para marcar como 'Não usar'") : t("Clique para reativar")}
+                  >
+                    {v.ativo ? t("Usar") : t("Off")}
+                  </button>
                   <button
                     type="button"
                     onClick={() => saveVariations(extraVariations.filter((row) => row.id !== v.id))}
@@ -567,8 +654,16 @@ export function FichaSubstrato({
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                {(resmaKg > 0 || metroLinearPreco > 0 || precoChapaTotal > 0) && (
+                  <div className="col-span-2 sm:col-span-12 flex flex-wrap gap-3 border-t pt-1.5 text-xs font-mono" style={{ borderColor: "var(--crm-border)", color: "var(--crm-text-muted)" }}>
+                    {resmaKg > 0 && <span>{t("Peso Resma (500 fls)")}: <strong>{formatNumberBR(resmaKg, 1, 1)} kg</strong></span>}
+                    {metroLinearPreco > 0 && <span>{t("Preço Metro Linear")}: <strong>{formatBRL(metroLinearPreco)}/m</strong></span>}
+                    {precoChapaTotal > 0 && <span>{t("Chapa inteira")}: <strong>{formatBRL(precoChapaTotal)}</strong> ({formatNumberBR(areaVarM2, 2, 2)} m²)</span>}
+                  </div>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </SectionCard>

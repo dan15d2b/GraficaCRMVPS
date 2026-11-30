@@ -657,7 +657,7 @@ export function MaquinaRkwModal({
                     custo_hora_rkw_manual: checked ? draft.custo_hora_rkw_manual ?? calculado : null,
                   });
                 }}
-                className="h-4 w-4 accent-[#6344f5]"
+                className="h-4 w-4 accent-[var(--crm-accent)]"
               />
               <span>{t("Sobrescrever com Custo-Hora Manual (Override Rastreável)")}</span>
             </label>
