@@ -353,7 +353,7 @@ function CadastrosWorkspaceInner() {
 
   const handleCreateMachineOfFamily = (familyId: (typeof MACHINE_FAMILIES)[number]["id"]) => {
     const base = createMachineDefaultsForFamily(familyId);
-    setDraftMachine({ ...base, id: `new-maq-${Date.now()}`, isNew: true });
+    setDraftMachine({ ...base, id: `new-maq-${machines.length + 1}`, isNew: true });
     setMachineTypePickerOpen(false);
     setFichaOpen(true);
   };

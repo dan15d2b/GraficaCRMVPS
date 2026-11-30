@@ -25,7 +25,6 @@ import {
   FieldGroupLabel,
   NumericField,
   PercentField,
-  PresetImportBar,
   SectionCard,
   SelectField,
   TextField,
@@ -49,14 +48,14 @@ function getBool(obj: Record<string, unknown>, key: string, fallback = false): b
 
 export function FichaSubstrato({
   substrate,
-  presets,
+  presets: _presets,
   saving,
   onChange,
   onSave,
   onDuplicate,
   onDelete,
-  onImportPreset,
-  onOpenPresetModal,
+  onImportPreset: _onImportPreset,
+  onOpenPresetModal: _onOpenPresetModal,
 }: {
   substrate: SubstrateRecord;
   presets: PresetCatalogItem[];
