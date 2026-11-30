@@ -183,7 +183,7 @@ export function OnboardingGraficaView() {
         id: "3",
         label: `3. ${t("Produtos Técnicos")} (${selectedProdutos.length}/${MG_PRESETS_PRODUTOS.length})`,
       },
-      { id: "4", label: t("4. Importar CSV (Zênite / Outro)") },
+      { id: "4", label: t("4. Importar Dados em Lote (CSV)") },
     ],
     [t, selectedMachines.length, selectedSubstrates.length, selectedProdutos.length]
   );
@@ -246,7 +246,7 @@ export function OnboardingGraficaView() {
             {t("Boas-Vindas Gráfica — Configuração Inicial da Sua Empresa")}
           </h1>
           <p className="mt-0.5 text-xs" style={{ color: "var(--crm-text-muted)" }}>
-            {t("Escolha seu parque de máquinas, substratos, serviços pré-configurados, modelo RKW ou importe suas tabelas CSV do Zênite.")}
+            {t("Escolha seu parque de máquinas, substratos, serviços pré-configurados, modelo RKW ou personalize seus cadastros.")}
           </p>
           {contagens && (
             <p className="mt-1 text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
@@ -640,7 +640,7 @@ export function OnboardingGraficaView() {
           style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
         >
           <h3 className="mb-3 text-sm font-bold">
-            {t("Importar Tabelas de Outro Sistema (CSV Zênite / Sem Valores)")}
+            {t("Importar Tabelas e Dados em Lote (CSV)")}
           </h3>
           <ZeniteImporterPanel />
         </div>

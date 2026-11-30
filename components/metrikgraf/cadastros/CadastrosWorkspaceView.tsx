@@ -19,7 +19,6 @@ import {
 import { toast } from "sonner";
 import { PillNav } from "@/components/metrikgraf/ui/MotionPrimitives";
 import { extractMgApiError } from "@/components/metrikgraf/ui/mgApiError";
-import { ZeniteImporterPanel } from "@/components/metrikgraf/importador/ZeniteImporterPanel";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
 import {
@@ -60,7 +59,7 @@ import {
   type TabId,
 } from "./types";
 
-type WorkspaceTabId = TabId | "importar" | "tipos_orcamento";
+type WorkspaceTabId = TabId | "tipos_orcamento";
 
 interface CadastrosApiData {
   maquinas: MachineRecord[];
@@ -710,8 +709,7 @@ function CadastrosWorkspaceInner() {
               <span>{loadError}</span>
             ) : (
               <span>
-                <strong style={{ color: "var(--crm-text)" }}>{t("Cadastros Técnicos da Gráfica")}</strong>{" "}
-                • {t("Persistidos em PostgreSQL com trilha de auditoria")}
+                <strong style={{ color: "var(--crm-text)" }}>{t("Cadastros Técnicos")}</strong>
               </span>
             )}
           </div>
@@ -740,7 +738,7 @@ function CadastrosWorkspaceInner() {
           items={[
             {
               id: "tipos_orcamento",
-              label: t("Tipos de Orçamento (Produtos)"),
+              label: t("Tipos de Orçamento"),
               shortLabel: t("Tipos de Orçamento"),
               icon: <Package className="h-3.5 w-3.5 shrink-0" />,
               badge: (
@@ -757,7 +755,7 @@ function CadastrosWorkspaceInner() {
             },
             {
               id: "maquinas",
-              label: t("Máquinas (9 categorias)"),
+              label: t("Máquinas"),
               shortLabel: t("Máquinas"),
               icon: <Activity className="h-3.5 w-3.5 shrink-0" />,
               badge: (
@@ -774,7 +772,7 @@ function CadastrosWorkspaceInner() {
             },
             {
               id: "substratos",
-              label: t("Substratos (6 categorias)"),
+              label: t("Substratos & Chapas"),
               shortLabel: t("Substratos"),
               icon: <Layers className="h-3.5 w-3.5 shrink-0" />,
               badge: (
@@ -808,7 +806,7 @@ function CadastrosWorkspaceInner() {
             },
             {
               id: "formulas",
-              label: t("Fórmulas AST"),
+              label: t("Fórmulas Técnicas"),
               shortLabel: t("Fórmulas"),
               icon: <FunctionSquare className="h-3.5 w-3.5 shrink-0" />,
               badge: (
@@ -822,12 +820,6 @@ function CadastrosWorkspaceInner() {
                   ({formulas.length})
                 </span>
               ),
-            },
-            {
-              id: "importar",
-              label: t("Importar CSV Zênite"),
-              shortLabel: t("Importar CSV"),
-              icon: <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />,
             },
           ]}
         />
@@ -843,25 +835,6 @@ function CadastrosWorkspaceInner() {
             void loadAll(showInactive);
           }}
         />
-      ) : activeTab === "importar" ? (
-        <div
-          className="rounded-2xl border p-5 shadow-xs"
-          style={{ backgroundColor: "var(--crm-surface)", borderColor: "var(--crm-border)" }}
-        >
-          <div className="mb-4">
-            <h3 className="text-sm font-bold" style={{ color: "var(--crm-text)" }}>
-              {t("Importador de Tabelas Zênite (CSV Legado)")}
-            </h3>
-            <p className="text-[11px]" style={{ color: "var(--crm-text-subtle)" }}>
-              {t("Importa máquinas, substratos, chapas, bobinas e insumos diretamente para a sua empresa com idempotência.")}
-            </p>
-          </div>
-          <ZeniteImporterPanel
-            onImported={() => {
-              void loadAll(showInactive);
-            }}
-          />
-        </div>
       ) : activeTab === "formulas" ? (
         <TabFormulas
           formulas={formulas}

@@ -369,19 +369,16 @@ export async function inativarDespesaRkwOrg(
   supabase: SupabaseClient,
   organizationId: string,
   id: string,
-): Promise<RkwDespesaRecord> {
+): Promise<{ id: string; deleted: boolean }> {
   if (!isUuid(id)) throw new RepoError("validation_failed", "ID de despesa RKW inválido.", 400);
-  const { data, error } = await supabase
+  const { error } = await supabase
     .from("mg_rkw_despesas_mensais")
-    .update({ ativo: false, updated_at: new Date().toISOString() })
+    .delete()
     .eq("id", id)
-    .eq("organization_id", organizationId)
-    .select("*")
-    .maybeSingle();
+    .eq("organization_id", organizationId);
 
-  if (error) throwRkwPgError(error, "inativar despesa RKW");
-  if (!data) throw new RepoError("not_found", "Despesa mensal RKW não encontrada.", 404);
-  return mapDespesaRow(data as Record<string, unknown>);
+  if (error) throwRkwPgError(error, "excluir despesa RKW");
+  return { id, deleted: true };
 }
 
 export async function vincularMaquinaRkwOrg(

@@ -25,7 +25,7 @@ export default async function CadastrosTecnicosPage() {
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight">{t("Cadastros Técnicos")}</h1>
           <p className="text-sm text-muted-foreground">
-            {t("Parque de máquinas, substratos, acabamentos, fórmulas AST e importação CSV Zênite.")}
+            {t("Parque de máquinas, substratos, acabamentos e produtos técnicos.")}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

@@ -164,17 +164,17 @@ export async function POST(req: NextRequest): Promise<Response> {
       }
 
       case "delete_despesa": {
-        const record = await inativarDespesaRkwOrg(supabase, orgId, body.id);
+        const result = await inativarDespesaRkwOrg(supabase, orgId, body.id);
         void audit({
           action: "mg.rkw_updated",
           actorUserId: userId,
           organizationId: orgId,
           resourceType: "mg_rkw_despesas_mensais",
-          resourceId: record.id,
+          resourceId: body.id,
           requestId,
-          metadata: { tipo: "despesa", operacao: "inactivate" },
+          metadata: { tipo: "despesa", operacao: "hard_delete" },
         });
-        return ok({ id: record.id, ativo: false }, { requestId });
+        return ok({ id: body.id, deleted: true, ativo: false }, { requestId });
       }
 
       case "vincular_maquina": {

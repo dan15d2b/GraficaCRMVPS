@@ -249,6 +249,9 @@ export function createBlankPlanoOrcamento(
     custoHoraRkwOverride: null,
     bannerConfig: patch?.bannerConfig,
     lonaIlhosConfig: patch?.lonaIlhosConfig,
+    fitaDuplaFaceConfig: patch?.fitaDuplaFaceConfig,
+    adesivoConfig: patch?.adesivoConfig,
+    editorialConfig: patch?.editorialConfig,
     ...patch,
   };
 }
@@ -296,6 +299,46 @@ export function createOrcamentoItemFromProduto(
         (produto as unknown as { tipo_produto?: string })?.tipo_produto === "lona_ilhos"),
   );
 
+  const isAdesivo = Boolean(
+    produto?.nome?.toLowerCase().includes("adesivo") ||
+      planoTpl?.nome?.toLowerCase().includes("adesivo") ||
+      (produto as unknown as { tipo_produto?: string })?.tipo_produto === "adesivo",
+  );
+
+  const isEditorial = Boolean(
+    produto?.nome?.toLowerCase().includes("livro") ||
+      produto?.nome?.toLowerCase().includes("revista") ||
+      produto?.nome?.toLowerCase().includes("catálogo") ||
+      produto?.nome?.toLowerCase().includes("catalogo") ||
+      produto?.nome?.toLowerCase().includes("apostila") ||
+      planoTpl?.nome?.toLowerCase().includes("livro") ||
+      (produto as unknown as { tipo_produto?: string })?.tipo_produto === "editorial",
+  );
+
+  const defaultLargura = planoTpl
+    ? Math.max(1, Math.round((planoTpl.largura_mm / 10) * 100) / 100)
+    : isBanner
+      ? 80
+      : isLonaIlhos
+        ? 200
+        : isAdesivo
+          ? 100
+          : isEditorial
+            ? 14.8
+            : 21;
+
+  const defaultAltura = planoTpl
+    ? Math.max(1, Math.round((planoTpl.altura_mm / 10) * 100) / 100)
+    : isBanner
+      ? 120
+      : isLonaIlhos
+        ? 100
+        : isAdesivo
+          ? 100
+          : isEditorial
+            ? 21
+            : 29.7;
+
   const plano = createBlankPlanoOrcamento({
     nome: planoTpl?.nome || `Plano #${ordem}`,
     substratoPerfilKey: profileMatch.group?.profileKey ?? null,
@@ -305,16 +348,16 @@ export function createOrcamentoItemFromProduto(
     substratoNome: subMatch?.nome ?? planoTpl?.substrato_nome ?? null,
     maquinaCodigo: maqMatch ? maqMatch.preset_origem_codigo || maqMatch.id : (planoTpl?.maquina_codigo ?? null),
     maquinaNome: maqMatch?.nome ?? planoTpl?.maquina_nome ?? null,
-    larguraCm: planoTpl ? Math.max(1, Math.round((planoTpl.largura_mm / 10) * 100) / 100) : isBanner ? 80 : 21,
-    alturaCm: planoTpl ? Math.max(1, Math.round((planoTpl.altura_mm / 10) * 100) / 100) : isBanner ? 120 : 29.7,
-    paginasOuVias: 1,
-    ehPaginado: Boolean(produto?.exige_paginas),
+    larguraCm: defaultLargura,
+    alturaCm: defaultAltura,
+    paginasOuVias: isEditorial ? 64 : 1,
+    ehPaginado: Boolean(produto?.exige_paginas || isEditorial),
     cores: planoTpl?.cores || "4x4",
     bannerConfig: isBanner
       ? {
           enabled: true,
           tipoBolsa: "cima_baixo",
-          sobraBolsaCm: 6,
+          sobraBolsaCm: 10,
           incluirBastao: true,
           tipoBastao: "madeira",
           custoBastaoMetro: 1.2,
@@ -333,6 +376,41 @@ export function createOrcamentoItemFromProduto(
           espacamentoCm: 30,
           quantidadeManual: 4,
           custoIlhosUnitario: 0.08,
+          incluirCordaoReforco: true,
+          custoCordaoMetro: 0.4,
+          incluirAbracadeiras: false,
+          custoAbracadeiraUnitario: 0.15,
+        }
+      : undefined,
+    adesivoConfig: isAdesivo
+      ? {
+          enabled: true,
+          tipoCorte: "nenhum",
+          custoMetroQuadradoCorte: 0,
+          laminacao: "nenhuma",
+          custoMetroQuadradoLaminacao: 0,
+          incluiMascaraTransferencia: false,
+          custoMascaraM2: 5.5,
+          incluiDepilacaoManual: false,
+          custoDepilacaoM2: 6.0,
+          requerInstalacaoLocal: false,
+          custoInstalacaoM2: 25.0,
+        }
+      : undefined,
+    editorialConfig: isEditorial
+      ? {
+          enabled: true,
+          numeroPaginasMiolo: 64,
+          gramaturaPapelMiolo: 75,
+          tipoPapelMiolo: "offset",
+          tipoCapa: "mole_orelha",
+          larguraOrelhaCm: 7,
+          laminacaoCapa: "bopp_fosco",
+          custoLaminacaoCapa: 0.45,
+          tipoEncadernacao: "hotmelt_pur",
+          custoEncadernacaoUnitario: 3.5,
+          refileTrilateral: true,
+          custoRefileUnitario: 0.5,
         }
       : undefined,
     chapaConfig: isChapa

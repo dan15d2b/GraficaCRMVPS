@@ -35,7 +35,7 @@ import {
   PainelEstruturaMetalon,
   computarEstruturaMetalon,
 } from "@/components/metrikgraf/orcamentos/PainelEstruturaMetalon";
-import { PainelBannerLona } from "@/components/metrikgraf/orcamentos/PainelBannerLona";
+import { PainelAcabamentosEspeciais } from "@/components/metrikgraf/orcamentos/PainelAcabamentosEspeciais";
 import { PainelVisualInterativo } from "@/components/metrikgraf/orcamentos/PainelVisualInterativo";
 import { PillNav } from "@/components/metrikgraf/ui/MotionPrimitives";
 import { NumericInput } from "@/components/metrikgraf/ui/NumericInput";
@@ -2110,61 +2110,118 @@ export function OrcamentoEditorView({
             );
           })()}
 
-          {/* PAINEL DE BANNER E LONA COM ILHÓS */}
-          {(activePlano.bannerConfig?.enabled ||
-            activePlano.lonaIlhosConfig?.enabled ||
-            activePlano.substratoNome?.toLowerCase().includes("lona") ||
-            activeItem.tituloServico?.toLowerCase().includes("banner") ||
-            activeItem.tituloServico?.toLowerCase().includes("lona")) && (
-            <div className="mt-4">
-              <PainelBannerLona
-                larguraCm={activePlano.larguraCm}
-                alturaCm={activePlano.alturaCm}
-                quantidade={activeItem.quantidade}
-                bannerConfig={activePlano.bannerConfig}
-                lonaIlhosConfig={activePlano.lonaIlhosConfig}
-                podeVerCustos={podeVerCustos}
-                onChangeBannerConfig={(patch) =>
-                  updateActivePlano({
-                    bannerConfig: {
-                      ...(activePlano.bannerConfig ?? {
-                        enabled: true,
-                        tipoBolsa: "cima_baixo",
-                        sobraBolsaCm: 6,
-                        incluirBastao: true,
-                        tipoBastao: "madeira",
-                        custoBastaoMetro: 1.2,
-                        incluirCordao: true,
-                        custoCordaoMetro: 0.4,
-                        incluirPonteiras: true,
-                        custoPonteiraPar: 0.8,
-                      }),
-                      ...patch,
-                    },
-                  })
-                }
-                onChangeLonaConfig={(patch) =>
-                  updateActivePlano({
-                    lonaIlhosConfig: {
-                      ...(activePlano.lonaIlhosConfig ?? {
-                        enabled: true,
-                        reforcoBainha: true,
-                        sobraBainhaCm: 4,
-                        modoIlhos: "espacamento",
-                        espacamentoCm: 30,
-                        quantidadeManual: 4,
-                        custoIlhosUnitario: 0.08,
-                      }),
-                      ...patch,
-                    },
-                  })
-                }
-                onApplyQuickDimensions={(w, h) =>
-                  updateActivePlano({ larguraCm: w, alturaCm: h })
-                }
-              />
-            </div>
-          )}
+          {/* SUB-PAINÉIS TÉCNICOS ESPECÍFICOS (BANNER, LONA COM ILHÓS & CORDA PERIMETRAL, FITA DUPLA FACE, ADESIVOS, LIVROS/EDITORIAL) */}
+          <div className="mt-4">
+            <PainelAcabamentosEspeciais
+              larguraCm={activePlano.larguraCm}
+              alturaCm={activePlano.alturaCm}
+              quantidade={activeItem.quantidade}
+              bannerConfig={activePlano.bannerConfig}
+              lonaIlhosConfig={activePlano.lonaIlhosConfig}
+              fitaDuplaFaceConfig={activePlano.fitaDuplaFaceConfig}
+              adesivoConfig={activePlano.adesivoConfig}
+              editorialConfig={activePlano.editorialConfig}
+              podeVerCustos={podeVerCustos}
+              onChangeBannerConfig={(patch) =>
+                updateActivePlano({
+                  bannerConfig: {
+                    ...(activePlano.bannerConfig ?? {
+                      enabled: true,
+                      tipoBolsa: "cima_baixo",
+                      sobraBolsaCm: 10,
+                      incluirBastao: true,
+                      tipoBastao: "madeira",
+                      custoBastaoMetro: 1.2,
+                      incluirCordao: true,
+                      custoCordaoMetro: 0.4,
+                      incluirPonteiras: true,
+                      custoPonteiraPar: 0.8,
+                    }),
+                    ...patch,
+                  },
+                })
+              }
+              onChangeLonaConfig={(patch) =>
+                updateActivePlano({
+                  lonaIlhosConfig: {
+                    ...(activePlano.lonaIlhosConfig ?? {
+                      enabled: true,
+                      reforcoBainha: true,
+                      sobraBainhaCm: 4,
+                      modoIlhos: "espacamento",
+                      espacamentoCm: 30,
+                      quantidadeManual: 4,
+                      custoIlhosUnitario: 0.08,
+                      incluirCordaoReforco: true,
+                      custoCordaoMetro: 0.4,
+                      incluirAbracadeiras: false,
+                      custoAbracadeiraUnitario: 0.15,
+                    }),
+                    ...patch,
+                  },
+                })
+              }
+              onChangeFitaConfig={(patch) =>
+                updateActivePlano({
+                  fitaDuplaFaceConfig: {
+                    ...(activePlano.fitaDuplaFaceConfig ?? {
+                      enabled: true,
+                      tipoAplicacao: "perimetro",
+                      espacamentoTirasCm: 25,
+                      tipoFita: "vhb_12mm",
+                      custoMetroLinear: 1.4,
+                      larguraFitaMm: 12,
+                    }),
+                    ...patch,
+                  },
+                })
+              }
+              onChangeAdesivoConfig={(patch) =>
+                updateActivePlano({
+                  adesivoConfig: {
+                    ...(activePlano.adesivoConfig ?? {
+                      enabled: true,
+                      tipoCorte: "nenhum",
+                      custoMetroQuadradoCorte: 0,
+                      laminacao: "nenhuma",
+                      custoMetroQuadradoLaminacao: 0,
+                      incluiMascaraTransferencia: false,
+                      custoMascaraM2: 5.5,
+                      incluiDepilacaoManual: false,
+                      custoDepilacaoM2: 6.0,
+                      requerInstalacaoLocal: false,
+                      custoInstalacaoM2: 25.0,
+                    }),
+                    ...patch,
+                  },
+                })
+              }
+              onChangeEditorialConfig={(patch) =>
+                updateActivePlano({
+                  editorialConfig: {
+                    ...(activePlano.editorialConfig ?? {
+                      enabled: true,
+                      numeroPaginasMiolo: 64,
+                      gramaturaPapelMiolo: 75,
+                      tipoPapelMiolo: "offset",
+                      tipoCapa: "mole_orelha",
+                      larguraOrelhaCm: 7,
+                      laminacaoCapa: "bopp_fosco",
+                      custoLaminacaoCapa: 0.45,
+                      tipoEncadernacao: "hotmelt_pur",
+                      custoEncadernacaoUnitario: 3.5,
+                      refileTrilateral: true,
+                      custoRefileUnitario: 0.5,
+                    }),
+                    ...patch,
+                  },
+                })
+              }
+              onApplyQuickDimensions={(w, h) =>
+                updateActivePlano({ larguraCm: w, alturaCm: h })
+              }
+            />
+          </div>
         </div>
       </section>
 

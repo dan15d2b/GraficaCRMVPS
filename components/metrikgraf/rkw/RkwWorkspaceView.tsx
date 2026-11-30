@@ -301,10 +301,10 @@ export function RkwWorkspaceView() {
         id,
       });
       setDespesaModal(null);
-      toast.success(t("Despesa inativada."));
+      toast.success(t("Despesa excluída com sucesso."));
       await loadFromServer();
     } catch (err) {
-      toast.error(extractMgApiError(err, t("Erro ao inativar despesa.")));
+      toast.error(extractMgApiError(err, t("Erro ao excluir despesa.")));
     } finally {
       setSaving(false);
     }

@@ -201,7 +201,7 @@ export function ZeniteImporterPanel({
       );
       onImported?.(d);
     } catch (err) {
-      toast.error(extractMgApiError(err, t("Erro ao gravar lote CSV Zênite no servidor.")));
+      toast.error(extractMgApiError(err, t("Erro ao gravar lote CSV no servidor.")));
     } finally {
       setSubmitting(false);
     }
@@ -218,7 +218,7 @@ export function ZeniteImporterPanel({
       >
         <FileSpreadsheet className="mx-auto h-7 w-7" style={{ color: "var(--crm-accent)" }} />
         <p className="mt-2 text-xs font-bold">
-          {t("Envie os arquivos CSV exportados do sistema anterior (ex.: Zênite — Impressoras.csv e Substratos.csv)")}
+          {t("Envie os arquivos CSV de equipamentos e substratos para cadastro em lote.")}
         </p>
         <p className="mt-1 text-[11px]" style={{ color: "var(--crm-text-muted)" }}>
           {t("Decodifica acentos brasileiros (Windows-1252), remove cabeçalhos misturados e separa automaticamente Papel/Chapa/Bobina de Ferragens e Custos Extras.")}

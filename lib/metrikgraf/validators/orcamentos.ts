@@ -52,7 +52,7 @@ export const ChapaAcmConfigSchema = z.object({
 export const BannerConfigSchema = z.object({
   enabled: z.boolean().default(false),
   tipoBolsa: z.enum(["cima_baixo", "laterais", "lado_maior", "lado_menor", "sem_bolsa"]).default("cima_baixo"),
-  sobraBolsaCm: z.number().finite().min(0).max(30).default(6),
+  sobraBolsaCm: z.number().finite().min(0).max(30).default(10),
   incluirBastao: z.boolean().default(true),
   tipoBastao: z.enum(["madeira", "aluminio"]).default("madeira"),
   custoBastaoMetro: z.number().finite().min(0).default(1.20),
@@ -67,12 +67,56 @@ export const LonaIlhosConfigSchema = z.object({
   enabled: z.boolean().default(false),
   reforcoBainha: z.boolean().default(true),
   sobraBainhaCm: z.number().finite().min(0).max(20).default(4),
+  incluirCordaoReforco: z.boolean().default(true),
+  custoCordaoMetro: z.number().finite().min(0).default(0.40),
   modoIlhos: z.enum(["espacamento", "cantos", "manual"]).default("espacamento"),
   espacamentoCm: z.number().finite().min(10).max(200).default(30),
   quantidadeManual: z.number().int().min(0).default(4),
   custoIlhosUnitario: z.number().finite().min(0).default(0.08),
+  incluirAbracadeiras: z.boolean().default(false),
+  custoAbracadeiraUnitario: z.number().finite().min(0).default(0.15),
 });
 export type LonaIlhosConfig = z.infer<typeof LonaIlhosConfigSchema>;
+
+export const FitaDuplaFaceConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  modo: z.enum(["perimetro", "tiras_verticais", "topo_base", "manual"]).default("perimetro"),
+  espacamentoTirasCm: z.number().finite().min(10).max(200).default(30),
+  metragemManual: z.number().finite().min(0).default(0),
+  custoMetroLinear: z.number().finite().min(0).default(1.80),
+});
+export type FitaDuplaFaceConfig = z.infer<typeof FitaDuplaFaceConfigSchema>;
+
+export const AdesivoConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  tipoCorte: z.enum(["sem_corte", "meio_corte_digital", "recorte_eletronico"]).default("meio_corte_digital"),
+  laminacao: z.enum(["sem_laminacao", "bopp_brilho", "bopp_fosco", "cristal_liquido"]).default("sem_laminacao"),
+  custoLaminacaoM2: z.number().finite().min(0).default(8.50),
+  depilacaoManual: z.boolean().default(false),
+  custoDepilacaoM2: z.number().finite().min(0).default(6.00),
+  mascaraTransferencia: z.boolean().default(false),
+  custoMascaraM2: z.number().finite().min(0).default(9.00),
+  instalacaoLocal: z.boolean().default(false),
+  custoInstalacaoM2: z.number().finite().min(0).default(25.00),
+});
+export type AdesivoConfig = z.infer<typeof AdesivoConfigSchema>;
+
+export const EditorialConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  tipoPublicacao: z.enum(["livro", "revista", "apostila_wireo", "folder"]).default("livro"),
+  paginasMiolo: z.number().int().min(2).max(2000).default(80),
+  papelMioloNome: z.string().trim().max(120).default("Papel Sulfite/Offset 75g"),
+  espessuraFolhaMm: z.number().finite().min(0.01).max(2).default(0.095),
+  orelhasQtd: z.enum(["0", "1", "2"]).default("2"),
+  larguraOrelhaCm: z.number().finite().min(0).max(25).default(7),
+  tipoEncadernacao: z.enum(["lombada_quadrada", "grampo_cavalo", "wire_o", "dobra_simples"]).default("lombada_quadrada"),
+  laminacaoCapa: z.enum(["sem_laminacao", "bopp_fosco", "bopp_brilho"]).default("bopp_fosco"),
+  vernizUvLocalizado: z.boolean().default(false),
+  refileTrilateral: z.boolean().default(true),
+  numDobras: z.number().int().min(0).max(6).default(1),
+  exigeVinco: z.boolean().default(false),
+});
+export type EditorialConfig = z.infer<typeof EditorialConfigSchema>;
 
 export const EstruturaMetalonConfigSchema = z.object({
   enabled: z.boolean().default(false),
@@ -115,6 +159,9 @@ export const OrcamentoPlanoDraftSchema = z.object({
   metalonConfig: EstruturaMetalonConfigSchema.optional(),
   bannerConfig: BannerConfigSchema.optional(),
   lonaIlhosConfig: LonaIlhosConfigSchema.optional(),
+  fitaDuplaFaceConfig: FitaDuplaFaceConfigSchema.optional(),
+  adesivoConfig: AdesivoConfigSchema.optional(),
+  editorialConfig: EditorialConfigSchema.optional(),
 });
 export type OrcamentoPlanoDraft = z.infer<typeof OrcamentoPlanoDraftSchema>;
 

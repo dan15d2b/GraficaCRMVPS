@@ -291,7 +291,7 @@ export const NAV_CATALOG = [
   {
     href: "/app/cadastros-tecnicos",
     label: "Cadastros Técnicos",
-    description: "Parque de máquinas, substratos, acabamentos, fórmulas AST e importação CSV Zênite.",
+    description: "Parque de máquinas, substratos, acabamentos e produtos técnicos.",
     icon: "Wrench",
     group: "grafica",
     section: "Engenharia & Setup",
@@ -309,7 +309,7 @@ export const NAV_CATALOG = [
   {
     href: "/app/boas-vindas-grafica",
     label: "Boas-Vindas Gráfica",
-    description: "Assistente de implantação inicial: empresa fiscal, presets e importação Zênite.",
+    description: "Assistente de implantação inicial: empresa fiscal, catálogo e presets de produção.",
     icon: "Sparkle",
     group: "grafica",
     section: "Engenharia & Setup",

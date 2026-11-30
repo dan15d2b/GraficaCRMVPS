@@ -125,6 +125,9 @@ export interface CalculatedPlanoResult {
   custoMetalon: number;
   custoAcessoriosBanner?: number;
   custoAcessoriosLona?: number;
+  custoAcessoriosFitaDuplaFace?: number;
+  custoAcessoriosAdesivo?: number;
+  custoAcessoriosEditorial?: number;
   barrasMetalon: number;
   pesoMetalonKg: number;
   custoTotalPlano: number;
@@ -438,6 +441,9 @@ function evaluateSingleMachineOnPlano(params: {
   custoMetalon: number;
   custoAcessoriosBanner?: number;
   custoAcessoriosLona?: number;
+  custoAcessoriosFitaDuplaFace?: number;
+  custoAcessoriosAdesivo?: number;
+  custoAcessoriosEditorial?: number;
   barrasMetalon: number;
   pesoMetalonKg: number;
   custoTotalPlano: number;
@@ -505,9 +511,9 @@ function evaluateSingleMachineOnPlano(params: {
   let custoAcessoriosLona = 0;
   if (plano.lonaIlhosConfig?.enabled) {
     const lCfg = plano.lonaIlhosConfig;
+    const perimetroCm = 2 * (plano.larguraCm + plano.alturaCm);
     let qtdIlhosPorPeca = 4;
     if (lCfg.modoIlhos === "espacamento") {
-      const perimetroCm = 2 * (plano.larguraCm + plano.alturaCm);
       const esp = Math.max(10, lCfg.espacamentoCm || 30);
       qtdIlhosPorPeca = Math.max(4, Math.ceil(perimetroCm / esp));
     } else if (lCfg.modoIlhos === "cantos") {
@@ -515,7 +521,70 @@ function evaluateSingleMachineOnPlano(params: {
     } else if (lCfg.modoIlhos === "manual") {
       qtdIlhosPorPeca = Math.max(0, lCfg.quantidadeManual || 4);
     }
-    custoAcessoriosLona = round(qtdIlhosPorPeca * (lCfg.custoIlhosUnitario || 0.08) * qty, 2);
+    const custoIlhos = qtdIlhosPorPeca * (lCfg.custoIlhosUnitario || 0.08) * qty;
+
+    // Cordão de reforço embutido na bainha em todo o perímetro
+    const metrosCordaoLona = (perimetroCm / 100) * qty;
+    const custoCordaoLona = lCfg.incluirCordaoReforco ? metrosCordaoLona * (lCfg.custoCordaoMetro || 0.40) : 0;
+
+    // Abraçadeiras plásticas por ilhós
+    const custoAbracadeiras = lCfg.incluirAbracadeiras ? qtdIlhosPorPeca * (lCfg.custoAbracadeiraUnitario || 0.15) * qty : 0;
+
+    custoAcessoriosLona = round(custoIlhos + custoCordaoLona + custoAbracadeiras, 2);
+  }
+
+  let custoAcessoriosFitaDuplaFace = 0;
+  if (plano.fitaDuplaFaceConfig?.enabled) {
+    const fCfg = plano.fitaDuplaFaceConfig;
+    let metrosFitaPorPeca = 0;
+    if (fCfg.modo === "perimetro") {
+      metrosFitaPorPeca = (2 * (plano.larguraCm + plano.alturaCm)) / 100;
+    } else if (fCfg.modo === "tiras_verticais") {
+      const esp = Math.max(10, fCfg.espacamentoTirasCm || 30);
+      const tiras = Math.ceil(plano.larguraCm / esp) + 1;
+      metrosFitaPorPeca = (tiras * plano.alturaCm) / 100;
+    } else if (fCfg.modo === "topo_base") {
+      metrosFitaPorPeca = (2 * plano.larguraCm) / 100;
+    } else if (fCfg.modo === "manual") {
+      metrosFitaPorPeca = fCfg.metragemManual || 0;
+    }
+    custoAcessoriosFitaDuplaFace = round(metrosFitaPorPeca * (fCfg.custoMetroLinear || 1.80) * qty, 2);
+  }
+
+  let custoAcessoriosAdesivo = 0;
+  if (plano.adesivoConfig?.enabled) {
+    const aCfg = plano.adesivoConfig;
+    const areaM2PorPeca = (plano.larguraCm * plano.alturaCm) / 10000;
+    const totalAreaM2 = areaM2PorPeca * qty;
+
+    const custoLaminacao = aCfg.laminacao !== "sem_laminacao" ? totalAreaM2 * (aCfg.custoLaminacaoM2 || 8.50) : 0;
+    const custoDepilacao = aCfg.depilacaoManual ? totalAreaM2 * (aCfg.custoDepilacaoM2 || 6.00) : 0;
+    const custoMascara = aCfg.mascaraTransferencia ? totalAreaM2 * (aCfg.custoMascaraM2 || 9.00) : 0;
+    const custoInstalacao = aCfg.instalacaoLocal ? totalAreaM2 * (aCfg.custoInstalacaoM2 || 25.00) : 0;
+
+    custoAcessoriosAdesivo = round(custoLaminacao + custoDepilacao + custoMascara + custoInstalacao, 2);
+  }
+
+  let custoAcessoriosEditorial = 0;
+  if (plano.editorialConfig?.enabled) {
+    const eCfg = plano.editorialConfig;
+    // Lombada quadrada em mm
+    const espessuraLombadaMm = (eCfg.paginasMiolo / 2) * (eCfg.espessuraFolhaMm || 0.095);
+    // Custo encadernação hotmelt/grampo por exemplar
+    let custoEncadernacaoPorExemplar = 0;
+    if (eCfg.tipoEncadernacao === "lombada_quadrada") custoEncadernacaoPorExemplar = 3.50;
+    else if (eCfg.tipoEncadernacao === "grampo_cavalo") custoEncadernacaoPorExemplar = 0.80;
+    else if (eCfg.tipoEncadernacao === "wire_o") custoEncadernacaoPorExemplar = 4.20;
+    else if (eCfg.tipoEncadernacao === "dobra_simples") custoEncadernacaoPorExemplar = 0.30;
+
+    // Laminação capa
+    const orelhas = Number(eCfg.orelhasQtd || 0);
+    const larguraCapaCm = (2 * plano.larguraCm) + (espessuraLombadaMm / 10) + (orelhas * (eCfg.larguraOrelhaCm || 7));
+    const areaCapaM2 = (larguraCapaCm * plano.alturaCm) / 10000;
+    const custoLaminacaoCapa = eCfg.laminacaoCapa !== "sem_laminacao" ? areaCapaM2 * 8.50 * qty : 0;
+    const custoVernizUv = eCfg.vernizUvLocalizado ? areaCapaM2 * 6.00 * qty : 0;
+
+    custoAcessoriosEditorial = round((custoEncadernacaoPorExemplar * qty) + custoLaminacaoCapa + custoVernizUv, 2);
   }
 
   if (substrate.formato_tipo === "chapa") {
@@ -610,6 +679,9 @@ function evaluateSingleMachineOnPlano(params: {
       custoMetalon,
       custoAcessoriosBanner,
       custoAcessoriosLona,
+      custoAcessoriosFitaDuplaFace,
+      custoAcessoriosAdesivo,
+      custoAcessoriosEditorial,
       barrasMetalon,
       pesoMetalonKg,
       custoTotalPlano: round(
@@ -618,7 +690,10 @@ function evaluateSingleMachineOnPlano(params: {
           custoMaquinaRkw +
           custoMetalon +
           custoAcessoriosBanner +
-          custoAcessoriosLona,
+          custoAcessoriosLona +
+          custoAcessoriosFitaDuplaFace +
+          custoAcessoriosAdesivo +
+          custoAcessoriosEditorial,
         2,
       ),
       pecasPorFolha: chapaRes.bandejas.length,
@@ -675,6 +750,9 @@ function evaluateSingleMachineOnPlano(params: {
       custoMetalon,
       custoAcessoriosBanner,
       custoAcessoriosLona,
+      custoAcessoriosFitaDuplaFace,
+      custoAcessoriosAdesivo,
+      custoAcessoriosEditorial,
       barrasMetalon,
       pesoMetalonKg,
       custoTotalPlano: round(
@@ -683,7 +761,10 @@ function evaluateSingleMachineOnPlano(params: {
           custoMaquinaRkw +
           custoMetalon +
           custoAcessoriosBanner +
-          custoAcessoriosLona,
+          custoAcessoriosLona +
+          custoAcessoriosFitaDuplaFace +
+          custoAcessoriosAdesivo +
+          custoAcessoriosEditorial,
         2,
       ),
       pecasPorFolha: bobRes.colunasPorBoca,
@@ -901,13 +982,19 @@ function evaluateSingleMachineOnPlano(params: {
     custoMetalon,
     custoAcessoriosBanner,
     custoAcessoriosLona,
+    custoAcessoriosFitaDuplaFace,
+    custoAcessoriosAdesivo,
+    custoAcessoriosEditorial,
     barrasMetalon,
     pesoMetalonKg,
     custoTotalPlano: round(
       resConsumo.custoTotalPlano +
         custoMetalon +
         custoAcessoriosBanner +
-        custoAcessoriosLona,
+        custoAcessoriosLona +
+        custoAcessoriosFitaDuplaFace +
+        custoAcessoriosAdesivo +
+        custoAcessoriosEditorial,
       2,
     ),
     pecasPorFolha: resConsumo.pecasOuPaginasPorFolhaMaquina,
