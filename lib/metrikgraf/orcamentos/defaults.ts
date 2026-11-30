@@ -272,8 +272,8 @@ export function createOrcamentoItemFromProduto(
 ): OrcamentoItemDraft {
   const planoTpl = produto?.planos_padrao_json[0];
   const regraMotor = resolverMotorOrcamento({
-    motorExplicito: (produto as unknown as { motor_calculo?: string })?.motor_calculo ?? null,
-    categoria: produto?.categoria ?? null,
+    motorExplicito: (produto as unknown as { motor_calculo?: string } | null)?.motor_calculo ?? null,
+    categoria: (produto as unknown as { categoria?: string } | null)?.categoria ?? null,
     nomeProduto: produto?.nome ?? null,
     tituloServico: planoTpl?.nome ?? null,
   });

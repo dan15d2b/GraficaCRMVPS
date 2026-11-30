@@ -409,7 +409,7 @@ export function filtrarMaquinasCompativeis<
   T extends { categoria: string; tipo_alimentacao?: string; nome: string },
 >(machines: T[], regra: RegraCompatibilidadeTipo, formatoSubstratoAtivo?: string | null): T[] {
   const match = machines.filter((m) => {
-    const fam = resolveMachineFamily(m.categoria);
+    const fam: string = resolveMachineFamily(m.categoria);
     const alim = (m.tipo_alimentacao ?? "").toLowerCase();
 
     if (regra.segmento === "grafica_folha" || formatoSubstratoAtivo === "folha") {

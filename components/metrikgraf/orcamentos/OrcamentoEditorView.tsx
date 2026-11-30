@@ -415,7 +415,8 @@ export function OrcamentoEditorView({
       resolverMotorOrcamento({
         motorExplicito:
           (activeProdutoTipo as unknown as { motor_calculo?: string } | null)?.motor_calculo ?? null,
-        categoria: activeProdutoTipo?.categoria ?? null,
+        categoria:
+          (activeProdutoTipo as unknown as { categoria?: string } | null)?.categoria ?? null,
         nomeProduto: activeProdutoTipo?.nome ?? null,
         tituloServico: activeItem.tituloServico,
       }),
